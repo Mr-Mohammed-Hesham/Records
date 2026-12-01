@@ -23,11 +23,21 @@ import {
   getStructureCompletionFilterLabel,
 } from './structureStatus';
 
+import {
+  StudentReportScope,
+  StudentDynamicInsights,
+  generateStudentDynamicInsights,
+  generateCohortReportInsights,
+} from './academicInsights';
+
+export type { StudentReportScope };
+
 export interface ExcelLayoutAndChartOptions {
   includeChart?: boolean;       // تضمين الرسم البياني للدرجات في التقرير (افتراضي: true)
   layoutMode?: 'mobile' | 'desktop'; // وضع الهاتف المحمول (مدمج ومتناسق) أو الوضع المكتبي الواسع
   chartType?: 'bars_and_columns' | 'bars_only' | 'distribution' | 'both' | 'bars' | 'columns';
   includeLogoHeader?: boolean;  // إمكانية إضافة أو عدم إضافة ترويسة وهوية الشعار (افتراضي: true)
+  reportScope?: StudentReportScope; // 'exams' | 'structures' | 'both'
 }
 
 const EXCEL_PREFS_KEY = 'mh_excel_export_config_v1';
@@ -42,6 +52,10 @@ export function getSavedExcelPreferences(): Required<ExcelLayoutAndChartOptions>
         layoutMode: parsed.layoutMode === 'desktop' ? 'desktop' : 'mobile',
         chartType: parsed.chartType || 'bars_and_columns',
         includeLogoHeader: parsed.includeLogoHeader !== undefined ? Boolean(parsed.includeLogoHeader) : true,
+        reportScope:
+          parsed.reportScope === 'exams' || parsed.reportScope === 'structures' || parsed.reportScope === 'both'
+            ? parsed.reportScope
+            : 'both',
       };
     }
   } catch {
@@ -52,6 +66,7 @@ export function getSavedExcelPreferences(): Required<ExcelLayoutAndChartOptions>
     layoutMode: 'mobile',
     chartType: 'bars_and_columns',
     includeLogoHeader: true,
+    reportScope: 'both',
   };
 }
 
@@ -254,6 +269,13 @@ export function exportSingleStudentAcademicReport(
     (a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime()
   );
 
+  const insights = generateStudentDynamicInsights({
+    student,
+    results: sortedResults,
+    scope: 'exams',
+    lang: 'ar',
+  });
+
   if (isMobile) {
     // ═══════════════════════════════════════════════════════════════════
     // وضع الهاتف المحمول (4 أعمدة متناسقة جداً لا تحتاج لتمرير أفقي)
@@ -275,8 +297,14 @@ export function exportSingleStudentAcademicReport(
       ['📈 ثانياً: ملخص المؤشرات الأكاديمية', '', '', ''],
       ['عدد الامتحانات:', `${stats.totalExams} امتحان`, 'المتوسط العام:', `${stats.averagePercentage}% (${stats.averageScore})`],
       ['أعلى نسبة محققة:', `${stats.highestPercentage}% (${stats.highestScore})`, 'نسبة النجاح:', `${stats.passRate}%`],
-      ['التقييم العام:', stats.status, 'اتجاه المستوى:', stats.trend === 'improving' ? '📈 في تحسن مستمر' : stats.trend === 'declining' ? '📉 يحتاج متابعة' : '📊 مستوى ثابت'],
-      ['ملاحظات التقدم:', stats.trendMessage, '', ''],
+      ['التقييم العام:', `${stats.status} — ${insights.tierLabel}`, 'اتجاه المستوى:', stats.trend === 'improving' ? '📈 في تحسن مستمر' : stats.trend === 'declining' ? '📉 يحتاج متابعة' : '📊 مستوى ثابت'],
+      [''],
+      ['💡 ثالثاً: الإفادة التفصيلية وشرح الحالة لولي الأمر', '', '', ''],
+      ['الخلاصة التنفيذية:', insights.headlineSummary, '', ''],
+      ['شرح الحالة الأكاديمية:', insights.detailedStatusExplanation, '', ''],
+      ['نقاط القوة والإنجاز:', insights.strengths.join(' • ') || '-', '', ''],
+      ['نقاط تحتاج دعماً ومراجعة:', insights.improvementAreas.length > 0 ? insights.improvementAreas.join(' • ') : 'لا توجد نقاط تعثر حرجة حالياً', '', ''],
+      ['توصيات لولي الأمر:', insights.parentGuidance.join(' • ') || '-', '', ''],
       [''],
     ];
 
@@ -310,12 +338,17 @@ export function exportSingleStudentAcademicReport(
     applyWorksheetFormatting(
       ws,
       sheetRows.length,
-      [30, 22, 30, 32], // 4 أعمدة موزعة بعناية فائقة للهاتف
+      [30, 22, 30, 32],
       [
         { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
         { s: { r: 3, c: 0 }, e: { r: 3, c: 3 } },
         { s: { r: 9, c: 0 }, e: { r: 9, c: 3 } },
-        { s: { r: 13, c: 1 }, e: { r: 13, c: 3 } },
+        { s: { r: 14, c: 0 }, e: { r: 14, c: 3 } },
+        { s: { r: 15, c: 1 }, e: { r: 15, c: 3 } },
+        { s: { r: 16, c: 1 }, e: { r: 16, c: 3 } },
+        { s: { r: 17, c: 1 }, e: { r: 17, c: 3 } },
+        { s: { r: 18, c: 1 }, e: { r: 18, c: 3 } },
+        { s: { r: 19, c: 1 }, e: { r: 19, c: 3 } },
       ],
       true
     );
@@ -337,9 +370,13 @@ export function exportSingleStudentAcademicReport(
       ['اسم الطالب:', student.name, 'الصف الدراسي:', student.grade, 'المادة الدراسية:', student.subject || 'عام', 'المجموعة:', student.group || '-'],
       [''],
       ['ملخص المؤشرات الأكاديمية', '', '', '', '', '', '', ''],
-      ['إجمالي الامتحانات:', stats.totalExams, 'المتوسط العام:', `${stats.averagePercentage}%`, 'نسبة النجاح:', `${stats.passRate}%`, 'التقييم العام:', stats.status],
+      ['إجمالي الامتحانات:', stats.totalExams, 'المتوسط العام:', `${stats.averagePercentage}%`, 'نسبة النجاح:', `${stats.passRate}%`, 'التقييم العام:', `${stats.status} (${insights.tierLabel})`],
       ['أعلى نسبة محققة:', `${stats.highestPercentage}% (${stats.highestScore})`, 'متوسط الدرجات:', stats.averageScore, 'ملاحظة الملف:', statusNote || '-', '', ''],
-      ['ملاحظات التقدم والمستوى العام:', stats.trendMessage, '', '', '', '', '', ''],
+      ['الخلاصة التنفيذية:', insights.headlineSummary, '', '', '', '', '', ''],
+      ['شرح الحالة الأكاديمية التفصيلي:', insights.detailedStatusExplanation, '', '', '', '', '', ''],
+      ['أبرز نقاط القوة:', insights.strengths.join(' • ') || '-', '', '', '', '', '', ''],
+      ['نقاط تحتاج دعماً ومراجعة:', insights.improvementAreas.length > 0 ? insights.improvementAreas.join(' • ') : 'لا توجد نقاط تعثر حرجة', '', '', '', '', '', ''],
+      ['إفادة وتوصيات ولي الأمر:', insights.parentGuidance.join(' • ') || '-', '', '', '', '', '', ''],
       [''],
     ];
 
@@ -545,11 +582,30 @@ export function exportCustomAcademicExcel(
       ? `أول ${filteredStudents.length} طالب`
       : `كل المطابقين (${filteredStudents.length} طالب)`;
 
+  const cohortInsight = generateCohortReportInsights({
+    mode: options.grade && options.grade !== 'الكل' ? 'by_grade' : options.group && options.group !== 'الكل' ? 'by_group' : 'all_students',
+    contextLabel:
+      options.grade && options.grade !== 'الكل'
+        ? options.grade
+        : options.group && options.group !== 'الكل'
+        ? options.group
+        : undefined,
+    students: filteredStudents,
+    results: filteredResults,
+    gradingScale,
+    lang: 'ar',
+  });
+
   const filterSummary: any[][] = [
     [customReportTitle, '', '', '', '', ''],
     ['تاريخ الاستخراج:', new Date().toLocaleDateString('ar-EG'), 'نطاق التقرير:', options.filterLabel || periodLabel, 'وضع التنسيق:', isMobile ? '📱 وضع الهاتف المدمج' : '💻 الوضع المكتبي'],
     ['الصف المحدد:', options.grade || 'كافة الصفوف', 'المادة المحددة:', options.subject || 'كافة المواد', 'الفصل الدراسي (الترم):', termLabel],
     ['حالة ملفات الطلاب:', statusLabel, 'نطاق الطلاب:', studentScopeLabel, 'عدد النتائج:', `${filteredResults.length} نتيجة`],
+    ['💡 الإفادة العامة وشرح الحالة:', cohortInsight.headline, '', '', '', ''],
+    ['تحليل الوضع العام للدفعة:', cohortInsight.statusExplanation, '', '', '', ''],
+    ...(cohortInsight.recommendations.length > 0
+      ? [['توصيات المتابعة:', cohortInsight.recommendations.join(' • '), '', '', '', '']]
+      : []),
     [''],
   ];
 
@@ -560,7 +616,7 @@ export function exportCustomAcademicExcel(
         'حالة الملف',
         'الامتحانات والمتوسط %',
         'الرسم البياني للمستوى العام',
-        'التقييم وملاحظات التقدم',
+        'الإفادة الديناميكية وشرح الحالة',
       ]
     : [
         'م',
@@ -572,13 +628,20 @@ export function exportCustomAcademicExcel(
         'الرسم البياني للمتوسط',
         'نسبة النجاح %',
         'التقييم العام',
-        'ملاحظات التقدم ومسار التطور',
+        'الإفادة الديناميكية وشرح الحالة والتوصية',
       ];
 
   const summaryRows = filteredStudents.map((st, idx) => {
     const stResults = filteredResults.filter((r) => r.studentDocId === st.id);
     const stats = calculateStudentStats(stResults, gradingScale);
     const stStatus = ENROLLMENT_STATUS_META[getEffectiveEnrollmentStatus(st)]?.shortLabel || 'فعال';
+    const stInsight = generateStudentDynamicInsights({
+      student: st,
+      results: stResults,
+      gradingScale,
+      scope: 'exams',
+      lang: 'ar',
+    });
 
     if (isMobile) {
       return [
@@ -587,7 +650,7 @@ export function exportCustomAcademicExcel(
         stStatus,
         `${stats.totalExams} امتحانات | ${stats.averagePercentage}%`,
         stats.totalExams > 0 ? buildVisualScoreBar(stats.averagePercentage, true) : 'لا توجد امتحانات',
-        `${stats.status} - ${stats.trendMessage}`,
+        stInsight.shortRowExplanation,
       ];
     }
 
@@ -600,8 +663,8 @@ export function exportCustomAcademicExcel(
       `${stats.averagePercentage}%`,
       stats.totalExams > 0 ? buildVisualScoreBar(stats.averagePercentage, false) : 'لا توجد امتحانات',
       `${stats.passRate}%`,
-      stats.status,
-      stats.trendMessage,
+      `${stats.status} (${stInsight.tierLabel})`,
+      stInsight.detailedStatusExplanation,
     ];
   });
 
@@ -610,8 +673,12 @@ export function exportCustomAcademicExcel(
   applyWorksheetFormatting(
     wsSummary,
     allSummaryRows.length,
-    isMobile ? [5, 26, 14, 20, 26, 34] : [6, 25, 18, 16, 14, 16, 28, 14, 15, 42],
-    [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }],
+    isMobile ? [5, 26, 14, 20, 26, 42] : [6, 25, 18, 16, 14, 16, 28, 14, 20, 56],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+      { s: { r: 4, c: 1 }, e: { r: 4, c: 5 } },
+      { s: { r: 5, c: 1 }, e: { r: 5, c: 5 } },
+    ],
     isMobile
   );
   XLSX.utils.book_append_sheet(wb, wsSummary, 'ملخص أداء الطلاب');
@@ -619,7 +686,7 @@ export function exportCustomAcademicExcel(
   // --- SHEET 2: تقارير الطلاب المفصلة مع الرسم البياني لكل طالب ---
   const detailedReportRows: any[][] = [
     ['📋 التقارير الأكاديمية المفصلة والرسوم البيانية للطلاب', '', '', ''],
-    ['(مصممة بمساحات مريحة للقراءة على الهاتف والكمبيوتر شاملة الرسم البياني للدرجات)', '', '', ''],
+    ['(مصممة بمساحات مريحة للقراءة على الهاتف والكمبيوتر شاملة الإفادة التفصيلية لولي الأمر)', '', '', ''],
     [''],
   ];
 
@@ -629,6 +696,13 @@ export function exportCustomAcademicExcel(
       .sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime());
     const stats = calculateStudentStats(stResults, gradingScale);
     const stStatus = ENROLLMENT_STATUS_META[getEffectiveEnrollmentStatus(st)]?.label || 'ملف فعال';
+    const stInsight = generateStudentDynamicInsights({
+      student: st,
+      results: stResults,
+      gradingScale,
+      scope: 'exams',
+      lang: 'ar',
+    });
 
     detailedReportRows.push([
       `══════ [ ${idx + 1}. الطالب: ${st.name} ] ══════`,
@@ -639,10 +713,17 @@ export function exportCustomAcademicExcel(
     detailedReportRows.push([
       `عدد الامتحانات: ${stats.totalExams}`,
       `نسبة النجاح: ${stats.passRate}%`,
-      `التقييم: ${stats.status}`,
+      `التقييم: ${stInsight.tierLabel}`,
       `المادة: ${st.subject || 'عام'}`,
     ]);
-    detailedReportRows.push(['ملاحظات التقدم:', stats.trendMessage, '', '']);
+    detailedReportRows.push(['شرح الحالة الأكاديمية:', stInsight.detailedStatusExplanation, '', '']);
+    if (stInsight.strengths.length > 0) {
+      detailedReportRows.push(['نقاط القوة:', stInsight.strengths.join(' • '), '', '']);
+    }
+    if (stInsight.improvementAreas.length > 0) {
+      detailedReportRows.push(['نقاط تحتاج متابعة:', stInsight.improvementAreas.join(' • '), '', '']);
+    }
+    detailedReportRows.push(['توصية ولي الأمر:', stInsight.parentGuidance.join(' • ') || '-', '', '']);
 
     if (includeChart && stResults.length > 0) {
       detailedReportRows.push([
@@ -680,7 +761,7 @@ export function exportCustomAcademicExcel(
   applyWorksheetFormatting(
     wsDetailed,
     detailedReportRows.length,
-    [30, 22, 30, 32],
+    [30, 28, 30, 32],
     [
       { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
       { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
@@ -892,7 +973,21 @@ export function exportAllDataExcel(
   );
   XLSX.utils.book_append_sheet(wb, wsExams, 'الامتحانات');
 
-  // Sheet 4: Statistics & Visual Chart
+  // Sheet 4: Statistics & Visual Chart with Dynamic Status Explanations
+  const allDataCohort = generateCohortReportInsights({
+    mode: 'all_students',
+    students: targetStudents,
+    results: targetResults,
+    gradingScale: settings?.gradingScale,
+    lang: 'ar',
+  });
+
+  const statsBannerRows: any[][] = [
+    ['💡 الإفادة العامة وشرح الحالة لكافة السجلات:', allDataCohort.headline, '', '', '', '', '', '', '', ''],
+    ['تحليل الحالة التفصيلي للدفعة:', allDataCohort.statusExplanation, '', '', '', '', '', '', '', ''],
+    [''],
+  ];
+
   const statsHeader = [
     'اسم الطالب',
     'حالة الملف بالكورس',
@@ -903,12 +998,19 @@ export function exportAllDataExcel(
     'أعلى نسبة %',
     'نسبة النجاح %',
     'الحالة العامة',
-    'مسار التطور',
+    'الإفادة الديناميكية وشرح حالة الطالب',
   ];
   const statsRows = targetStudents.map((s) => {
     const stResults = targetResults.filter((r) => r.studentDocId === s.id);
     const stats = calculateStudentStats(stResults, settings?.gradingScale);
     const stStatus = ENROLLMENT_STATUS_META[getEffectiveEnrollmentStatus(s)]?.shortLabel || 'فعال';
+    const stInsight = generateStudentDynamicInsights({
+      student: s,
+      results: stResults,
+      gradingScale: settings?.gradingScale,
+      scope: 'exams',
+      lang: 'ar',
+    });
     return [
       s.name,
       stStatus,
@@ -918,16 +1020,20 @@ export function exportAllDataExcel(
       stats.totalExams > 0 ? buildVisualScoreBar(stats.averagePercentage, isMobile) : 'بدون امتحانات',
       `${stats.highestPercentage}%`,
       `${stats.passRate}%`,
-      stats.status,
-      stats.trendMessage,
+      `${stats.status} (${stInsight.tierLabel})`,
+      stInsight.shortRowExplanation,
     ];
   });
-  const wsStats = XLSX.utils.aoa_to_sheet([statsHeader, ...statsRows]);
+  const allStatsSheetRows = [...statsBannerRows, statsHeader, ...statsRows];
+  const wsStats = XLSX.utils.aoa_to_sheet(allStatsSheetRows);
   applyWorksheetFormatting(
     wsStats,
-    statsRows.length + 1,
-    [25, 16, 20, 14, 15, 28, 14, 14, 16, 38],
-    [],
+    allStatsSheetRows.length,
+    [25, 16, 20, 14, 15, 28, 14, 14, 20, 48],
+    [
+      { s: { r: 0, c: 1 }, e: { r: 0, c: 9 } },
+      { s: { r: 1, c: 1 }, e: { r: 1, c: 9 } },
+    ],
     isMobile
   );
   XLSX.utils.book_append_sheet(wb, wsStats, 'الإحصائيات والرسوم البيانية');
@@ -964,12 +1070,28 @@ export function exportExamResultsExcel(
   }
 
   const wb = XLSX.utils.book_new();
+  const examInsight = generateCohortReportInsights({
+    mode: 'single_exam',
+    targetExam: exam,
+    results: filteredResults,
+    students,
+    lang: 'ar',
+  });
+  const examAvgPct =
+    filteredResults.length > 0
+      ? Math.round(filteredResults.reduce((a, b) => a + b.percentage, 0) / filteredResults.length)
+      : 0;
 
   const examInfo: any[][] = [
     [`📊 تقرير نتائج امتحان: ${exam.title} - سجلات مستر محمد هشام`, '', '', ''],
     ['المادة:', exam.subject, 'الصف الدراسي:', exam.grade],
     ['التاريخ:', exam.date, 'الدرجة الكلية / النجاح:', `${exam.totalScore} (النجاح من ${exam.passScore})`],
-    ['عدد النتائج المصدرة:', `${filteredResults.length} نتيجة`, 'نسبة النجاح العامة:', filteredResults.length > 0 ? `${Math.round((filteredResults.filter((r) => r.passed).length / filteredResults.length) * 100)}%` : '0%'],
+    ['عدد النتائج المصدرة:', `${filteredResults.length} نتيجة`, 'المتوسط ونسبة النجاح:', filteredResults.length > 0 ? `${examAvgPct}% متوسط | ${Math.round((filteredResults.filter((r) => r.passed).length / filteredResults.length) * 100)}% نجاح` : '0%'],
+    ['💡 الإفادة التحليلية للامتحان:', examInsight.headline, '', ''],
+    ['شرح الحالة العامة للنتائج:', examInsight.statusExplanation, '', ''],
+    ...(examInsight.recommendations.length > 0
+      ? [['توصية المتابعة:', examInsight.recommendations.join(' • '), '', '']]
+      : []),
     [''],
   ];
 
@@ -999,7 +1121,7 @@ export function exportExamResultsExcel(
   }
 
   const tableHeader = isMobile
-    ? ['م', 'اسم الطالب', 'الدرجة والنسبة %', 'الرسم البياني للدرجة والتقدير']
+    ? ['م', 'اسم الطالب', 'الدرجة والنسبة %', 'التحليل والرسم البياني']
     : [
         'م',
         'اسم الطالب',
@@ -1010,20 +1132,27 @@ export function exportExamResultsExcel(
         'النسبة المئوية',
         'الرسم البياني للدرجة',
         'التقدير والحالة',
-        'ملاحظات',
+        'الإفادة وشرح حالة الطالب',
       ];
 
   const tableRows = filteredResults.map((r, idx) => {
     const student = students.find((s) => s.id === r.studentDocId);
     const attemptText =
       r.attemptLabel || (r.isImprovement ? `تحسين (محاولة ${r.attemptNumber || 2})` : 'المحاولة الأساسية');
+    const diffFromAvg = Math.round(r.percentage - examAvgPct);
+    const dynamicRowStatus = r.passed
+      ? r.percentage >= 90
+        ? `أداء متفوق (${diffFromAvg >= 0 ? `+${diffFromAvg}%` : `${diffFromAvg}%`} عن المتوسط)`
+        : `اجتاز الامتحان بنجاح (${diffFromAvg >= 0 ? `فوق المتوسط بـ +${diffFromAvg}%` : `أقل من المتوسط بـ ${Math.abs(diffFromAvg)}%`})`
+      : `دون حد النجاح بـ ${Math.max(0, exam.passScore - r.score)} درجة — يحتاج مراجعة وتحسين`;
+    const noteCell = r.notes ? `${dynamicRowStatus} | ملاحظة: ${r.notes}` : dynamicRowStatus;
 
     if (isMobile) {
       return [
         idx + 1,
         r.studentName,
         `${r.score} / ${r.totalScore} (${r.percentage}%)`,
-        `${buildVisualScoreBar(r.percentage, true)} | ${r.gradeRating} (${r.passed ? 'ناجح' : 'راسب'})`,
+        `${buildVisualScoreBar(r.percentage, true)} | ${r.gradeRating} — ${dynamicRowStatus}`,
       ];
     }
 
@@ -1037,7 +1166,7 @@ export function exportExamResultsExcel(
       `${r.percentage}%`,
       buildVisualScoreBar(r.percentage, false),
       `${r.gradeRating} (${r.passed ? 'ناجح' : 'راسب'})`,
-      r.notes || '',
+      noteCell,
     ];
   });
 
@@ -1046,8 +1175,12 @@ export function exportExamResultsExcel(
   applyWorksheetFormatting(
     ws,
     allRows.length,
-    isMobile ? [6, 26, 20, 36] : [6, 25, 15, 20, 12, 12, 15, 28, 20, 30],
-    [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }],
+    isMobile ? [6, 26, 20, 44] : [6, 25, 15, 20, 12, 12, 15, 28, 20, 44],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
+      { s: { r: 4, c: 1 }, e: { r: 4, c: 3 } },
+      { s: { r: 5, c: 1 }, e: { r: 5, c: 3 } },
+    ],
     isMobile
   );
 
@@ -1407,6 +1540,15 @@ export function exportSingleStudentStructuresReport(
       : 0;
   const overallRating = totalStructuresCount > 0 ? getStructureAccuracyRating(avgAccuracyPct) : 'لا توجد سجلات';
 
+  const structInsights = generateStudentDynamicInsights({
+    student,
+    results: [],
+    structureProgress: progressRecords,
+    structures,
+    scope: 'structures',
+    lang: 'ar',
+  });
+
   if (isMobile) {
     // ═══════════════════════════════════════════════════════════════════
     // وضع الهاتف المحمول (4 أعمدة متناسقة جداً لا تحتاج لتمرير أفقي)
@@ -1429,7 +1571,14 @@ export function exportSingleStudentStructuresReport(
       ['📐 ثانياً: ملخص مؤشرات الهياكل للطالب', '', '', ''],
       ['عدد الهياكل المسجلة:', `${totalStructuresCount} هيكل (${sortedRecords.length} سجل/محاولة)`, 'إجمالي الأسئلة المحلولة:', `${totalSolvedSum} / ${totalQuestionsSum} سؤال`],
       ['متوسط نسبة الإنجاز:', `${avgCompletionPct}%`, 'متوسط الصحة العامة:', `${avgAccuracyPct}%`],
-      ['التقييم العام للهياكل:', overallRating, 'مستوى السيطرة:', buildVisualScoreBar(avgAccuracyPct, true)],
+      ['التقييم العام للهياكل:', `${overallRating} — ${structInsights.tierLabel}`, 'مستوى السيطرة:', buildVisualScoreBar(avgAccuracyPct, true)],
+      [''],
+      ['💡 ثالثاً: الإفادة التفصيلية وشرح الحالة لولي الأمر', '', '', ''],
+      ['الخلاصة التنفيذية:', structInsights.headlineSummary, '', ''],
+      ['شرح الحالة التفصيلي:', structInsights.detailedStatusExplanation, '', ''],
+      ['نقاط القوة والإتقان:', structInsights.strengths.join(' • ') || '-', '', ''],
+      ['نقاط تحتاج مراجعة:', structInsights.improvementAreas.length > 0 ? structInsights.improvementAreas.join(' • ') : 'تم إتقان الأسئلة بنسبة عالية', '', ''],
+      ['توصيات لولي الأمر:', structInsights.parentGuidance.join(' • ') || '-', '', ''],
       [''],
     ];
 
@@ -1445,6 +1594,20 @@ export function exportSingleStudentStructuresReport(
       sortedRecords.forEach((rec, idx) => {
         const structMeta = structMap.get(rec.structureId);
         const attemptSummary = formatStructureAttemptSummary(rec);
+        const missingList: string[] = [];
+        const weakList: string[] = [];
+        const qCount = Math.max(1, rec.totalQuestions || rec.questionScores?.length || 1);
+        for (let q = 1; q <= qCount; q++) {
+          const qs = (rec.questionScores || []).find((item) => item.questionNumber === q);
+          if (!qs || !qs.solved) missingList.push(`س${q}`);
+          else if ((qs.accuracyPercentage || 0) < 70) weakList.push(`س${q} (${qs.accuracyPercentage}%)`);
+        }
+        const dynamicRecNote = rec.notes
+          ? rec.notes
+          : `${getStructurePerformanceNote(rec.solvedCount, rec.totalQuestions, rec.overallAccuracyPercentage)}${
+              weakList.length > 0 ? ` | أسئلة أقل من 70%: ${weakList.join('، ')}` : ''
+            }${missingList.length > 0 ? ` | أسئلة متبقية: ${missingList.join('، ')}` : ''}`;
+
         sheetRows.push([
           `══════ [ ${idx + 1}. الهيكل: ${rec.structureTitle} ] ══════`,
           attemptSummary,
@@ -1458,7 +1621,6 @@ export function exportSingleStudentStructuresReport(
           'نسبة الصحة والتحسين',
         ]);
 
-        const qCount = Math.max(1, rec.totalQuestions || rec.questionScores?.length || 1);
         for (let q = 1; q <= qCount; q++) {
           const qs = (rec.questionScores || []).find((item) => item.questionNumber === q);
           const qItem = structMeta?.questions?.find((item) => item.questionNumber === q);
@@ -1473,7 +1635,7 @@ export function exportSingleStudentStructuresReport(
             formatQuestionScoreWithImprovement(qs),
           ]);
         }
-        sheetRows.push(['ملاحظات الهيكل:', rec.notes || getStructurePerformanceNote(rec.solvedCount, rec.totalQuestions, rec.overallAccuracyPercentage), '', '']);
+        sheetRows.push(['إفادة وملاحظات الهيكل:', dynamicRecNote, '', '']);
         sheetRows.push(['']);
       });
     }
@@ -1487,6 +1649,12 @@ export function exportSingleStudentStructuresReport(
         { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
         { s: { r: 3, c: 0 }, e: { r: 3, c: 3 } },
         { s: { r: 9, c: 0 }, e: { r: 9, c: 3 } },
+        { s: { r: 14, c: 0 }, e: { r: 14, c: 3 } },
+        { s: { r: 15, c: 1 }, e: { r: 15, c: 3 } },
+        { s: { r: 16, c: 1 }, e: { r: 16, c: 3 } },
+        { s: { r: 17, c: 1 }, e: { r: 17, c: 3 } },
+        { s: { r: 18, c: 1 }, e: { r: 18, c: 3 } },
+        { s: { r: 19, c: 1 }, e: { r: 19, c: 3 } },
       ],
       true
     );
@@ -1509,7 +1677,12 @@ export function exportSingleStudentStructuresReport(
       [''],
       ['ملخص مؤشرات قسم الهياكل', '', '', '', '', '', '', ''],
       ['عدد الهياكل:', totalStructuresCount, 'الأسئلة المحلولة:', `${totalSolvedSum}/${totalQuestionsSum}`, 'متوسط الإنجاز:', `${avgCompletionPct}%`, 'متوسط الصحة:', `${avgAccuracyPct}%`],
-      ['التقييم العام:', overallRating, 'ملاحظة الملف:', statusNote || '-', '', '', '', ''],
+      ['التقييم العام:', `${overallRating} (${structInsights.tierLabel})`, 'ملاحظة الملف:', statusNote || '-', '', '', '', ''],
+      ['الخلاصة التنفيذية:', structInsights.headlineSummary, '', '', '', '', '', ''],
+      ['شرح الحالة التفصيلي:', structInsights.detailedStatusExplanation, '', '', '', '', '', ''],
+      ['أبرز نقاط القوة:', structInsights.strengths.join(' • ') || '-', '', '', '', '', '', ''],
+      ['نقاط تحتاج مراجعة:', structInsights.improvementAreas.length > 0 ? structInsights.improvementAreas.join(' • ') : 'لا توجد فجوات حرجة', '', '', '', '', '', ''],
+      ['توصيات لولي الأمر:', structInsights.parentGuidance.join(' • ') || '-', '', '', '', '', '', ''],
       [''],
     ];
 
@@ -1591,6 +1764,555 @@ export function exportSingleStudentStructuresReport(
 
   const safeName = student.name.replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '_');
   XLSX.writeFile(wb, `تقرير_الهياكل_${safeName}_${new Date().toISOString().split('T')[0]}.xlsx`);
+}
+
+/**
+ * تصدير التقرير الموحد لطالب مخصص حسب النطاق المختار:
+ * ('exams' = الامتحانات فقط | 'structures' = الهياكل فقط | 'both' = التقرير الشامل المدمج لولي الأمر)
+ */
+export function exportSingleStudentUnifiedReport(params: {
+  student: Student;
+  results: ExamResult[];
+  structureProgress?: StudentStructureProgress[];
+  structures?: ExamStructure[];
+  gradingScale?: TeacherSettings['gradingScale'];
+  scope?: StudentReportScope;
+  options?: ExcelLayoutAndChartOptions;
+}) {
+  const {
+    student,
+    results,
+    structureProgress = [],
+    structures = [],
+    gradingScale,
+    scope = 'both',
+    options,
+  } = params;
+
+  if (scope === 'exams') {
+    const stats = calculateStudentStats(results, gradingScale);
+    exportSingleStudentAcademicReport(student, results, stats, options);
+    return;
+  }
+
+  if (scope === 'structures') {
+    exportSingleStudentStructuresReport(student, structureProgress, structures, options);
+    return;
+  }
+
+  // Scope === 'both': Full Unified Executive + Exams + Structures + Charts Workbook
+  const prefs = { ...getSavedExcelPreferences(), ...options };
+  const isMobile = prefs.layoutMode === 'mobile';
+  const includeChart = prefs.includeChart !== false;
+  const wb = XLSX.utils.book_new();
+
+  const sortedResults = [...results].sort(
+    (a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime()
+  );
+  const stats = calculateStudentStats(sortedResults, gradingScale);
+
+  const sortedStructures = [...structureProgress].sort((a, b) => {
+    if (a.structureId === b.structureId) {
+      return (a.attemptNumber || 1) - (b.attemptNumber || 1);
+    }
+    return new Date(b.updatedAt || b.date || 0).getTime() - new Date(a.updatedAt || a.date || 0).getTime();
+  });
+  const latestStructures = getLatestStructureProgressRecords(sortedStructures);
+  const structMap = new Map(structures.map((s) => [s.id, s]));
+
+  const insights: StudentDynamicInsights = generateStudentDynamicInsights({
+    student,
+    results: sortedResults,
+    structureProgress: sortedStructures,
+    structures,
+    gradingScale,
+    scope: 'both',
+    lang: 'ar',
+  });
+
+  const statusId = getEffectiveEnrollmentStatus(student);
+  const statusLabel = ENROLLMENT_STATUS_META[statusId]?.label || 'ملف فعال';
+  const statusNote = getEffectiveEnrollmentNote(student);
+
+  // SHEET 1: الملخص التنفيذي وإفادة ولي الأمر الشاملة
+  const mainTitle =
+    prefs.includeLogoHeader !== false
+      ? `📋 التقرير الأكاديمي المتكامل (الامتحانات + الهياكل) — سجلات مستر محمد هشام`
+      : `📋 التقرير الأكاديمي المتكامل (الامتحانات + الهياكل)`;
+
+  const summarySheetRows: any[][] = [
+    [mainTitle, '', '', ''],
+    [
+      'تاريخ التقرير:',
+      new Date().toLocaleDateString('ar-EG'),
+      'نطاق التقرير:',
+      'الامتحانات + قسم الهياكل (شامل)',
+    ],
+    [''],
+    ['👤 أولاً: بيانات الطالب الأساسية', '', '', ''],
+    ['اسم الطالب:', student.name, 'كود الطالب:', student.studentId],
+    [
+      'الصف والمسار:',
+      `${student.grade} (${student.track || 'عام'})`,
+      'الفصل / المادة:',
+      `${student.term || 'الكل'} — ${student.subject || 'عام'}`,
+    ],
+    ['حالة ملف الطالب:', statusLabel, 'ملاحظة الحالة:', statusNote || 'منتظم'],
+    [''],
+    ['📊 ثانياً: المؤشرات المتكاملة (الامتحانات + الهياكل)', '', '', ''],
+    [
+      'مؤشر الأداء العام:',
+      `${insights.overallScore}% (${insights.tierLabel})`,
+      'المؤشر البصري:',
+      buildVisualScoreBar(insights.overallScore, isMobile),
+    ],
+    [
+      'الامتحانات المسجلة:',
+      `${stats.totalExams} امتحان | متوسط ${stats.averagePercentage}%`,
+      'نسبة النجاح وأعلى درجة:',
+      `${stats.passRate}% نجاح | أعلى ${stats.highestPercentage}%`,
+    ],
+    [
+      'الهياكل المرصودة:',
+      `${insights.structureMetrics.uniqueStructuresCount} هيكل (${insights.structureMetrics.solvedCount}/${insights.structureMetrics.totalQuestions} س)`,
+      'إنجاز وصحة الهياكل:',
+      `${insights.structureMetrics.completionPercentage}% إنجاز | ${insights.structureMetrics.avgAccuracyPercentage}% صحة`,
+    ],
+    [''],
+    ['💡 ثالثاً: الإفادة التفصيلية وشرح الحالة لولي الأمر', '', '', ''],
+    ['الخلاصة التنفيذية:', insights.headlineSummary, '', ''],
+    ['شرح الحالة الكاملة:', insights.detailedStatusExplanation, '', ''],
+    ['تحليل الامتحانات:', insights.examsNarrative, '', ''],
+    ['تحليل الهياكل:', insights.structuresNarrative, '', ''],
+    [''],
+    ['🌟 رابعاً: نقاط القوة والإنجاز', '', '', ''],
+    ...insights.strengths.map((s, i) => [`نقطة قوة (${i + 1}):`, s, '', '']),
+    [''],
+    ['🎯 خامساً: نقاط تحتاج دعماً ومتابعة', '', '', ''],
+    ...(insights.improvementAreas.length > 0
+      ? insights.improvementAreas.map((a, i) => [`نقطة متابعة (${i + 1}):`, a, '', ''])
+      : [['الحالة:', 'لا توجد نقاط تعثر حرجة — مستوى مطمئن ومستقر.', '', '']]),
+    [''],
+    ['🏠 سادساً: توصيات عملية لولي الأمر وخطة المتابعة', '', '', ''],
+    ...insights.parentGuidance.map((g, i) => [`توصية (${i + 1}):`, g, '', '']),
+  ];
+
+  const mergesSummary: XLSX.Range[] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
+    { s: { r: 3, c: 0 }, e: { r: 3, c: 3 } },
+    { s: { r: 8, c: 0 }, e: { r: 8, c: 3 } },
+    { s: { r: 13, c: 0 }, e: { r: 13, c: 3 } },
+    { s: { r: 14, c: 1 }, e: { r: 14, c: 3 } },
+    { s: { r: 15, c: 1 }, e: { r: 15, c: 3 } },
+    { s: { r: 16, c: 1 }, e: { r: 16, c: 3 } },
+    { s: { r: 17, c: 1 }, e: { r: 17, c: 3 } },
+  ];
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summarySheetRows);
+  applyWorksheetFormatting(wsSummary, summarySheetRows.length, [26, 28, 28, 34], mergesSummary, isMobile);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'إفادة ولي الأمر والملخص');
+
+  // SHEET 2: سجل الامتحانات التفصيلي
+  const examsSheetRows: any[][] = [
+    [`📝 سجل درجات الامتحانات التفصيلي — ${student.name}`, '', '', ''],
+    [`عدد الامتحانات: ${stats.totalExams} | المتوسط العام: ${stats.averagePercentage}% | نسبة النجاح: ${stats.passRate}%`, '', '', ''],
+    [''],
+    ['الامتحان والتاريخ', 'الدرجة والنسبة %', 'التقدير والنتيجة', 'المؤشر البصري والملاحظات'],
+  ];
+  if (sortedResults.length === 0) {
+    examsSheetRows.push(['لا توجد نتائج امتحانات مسجلة لهذا الطالب', '-', '-', '-']);
+  } else {
+    sortedResults.forEach((r) => {
+      examsSheetRows.push([
+        `${r.examTitle} (${r.examDate})`,
+        `${r.score} / ${r.totalScore} (${r.percentage}%)`,
+        `${r.gradeRating} - ${r.passed ? 'ناجح ✔' : 'راسب ✖'}`,
+        `${buildVisualScoreBar(r.percentage, isMobile)}${r.notes ? ` | ${r.notes}` : ''}`,
+      ]);
+    });
+  }
+  if (includeChart && sortedResults.length > 0) {
+    examsSheetRows.push(['']);
+    examsSheetRows.push(...buildStudentChartRows(sortedResults, isMobile, prefs.chartType));
+  }
+  const wsExams = XLSX.utils.aoa_to_sheet(examsSheetRows);
+  applyWorksheetFormatting(
+    wsExams,
+    examsSheetRows.length,
+    [30, 22, 28, 34],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
+    ],
+    isMobile
+  );
+  XLSX.utils.book_append_sheet(wb, wsExams, 'سجل الامتحانات');
+
+  // SHEET 3: سجل الهياكل ونسب الأسئلة
+  const structsSheetRows: any[][] = [
+    [`📐 سجل قسم الهياكل ونسب صحة كل سؤال — ${student.name}`, '', '', ''],
+    [
+      `عدد الهياكل: ${insights.structureMetrics.uniqueStructuresCount} | متوسط الإنجاز: ${insights.structureMetrics.completionPercentage}% | متوسط الصحة: ${insights.structureMetrics.avgAccuracyPercentage}%`,
+      '',
+      '',
+      '',
+    ],
+    [''],
+  ];
+  if (sortedStructures.length === 0) {
+    structsSheetRows.push(['لا توجد هياكل مرصودة لهذا الطالب حتى الآن', '-', '-', '-']);
+  } else {
+    sortedStructures.forEach((rec, idx) => {
+      const structMeta = structMap.get(rec.structureId);
+      const attemptSummary = formatStructureAttemptSummary(rec);
+      structsSheetRows.push([
+        `══════ [ ${idx + 1}. الهيكل: ${rec.structureTitle} ] ══════`,
+        attemptSummary,
+        `${rec.grade} • ${rec.term} • ${rec.track}`,
+        `المحلول: ${rec.solvedCount}/${rec.totalQuestions} (${rec.overallAccuracyPercentage}%)`,
+      ]);
+      structsSheetRows.push([
+        'السؤال وعنوانه',
+        'حالة الحل',
+        'المؤشر البصري لصحة السؤال',
+        'نسبة الصحة والتحسين',
+      ]);
+      const qCount = Math.max(1, rec.totalQuestions || rec.questionScores?.length || 1);
+      for (let q = 1; q <= qCount; q++) {
+        const qs = (rec.questionScores || []).find((item) => item.questionNumber === q);
+        const qItem = structMeta?.questions?.find((item) => item.questionNumber === q);
+        const qTitle = qItem?.title ? `س${q}: ${qItem.title}` : `السؤال ${q}`;
+        const solved = Boolean(qs && qs.solved);
+        const pct = solved ? Number(qs?.accuracyPercentage) || 0 : 0;
+        const isQImp = Boolean(qs?.isImprovement || (qs?.attemptNumber && qs.attemptNumber > 1));
+        structsSheetRows.push([
+          isQImp ? `${qTitle} ✨ (م${qs?.attemptNumber || 2})` : qTitle,
+          solved ? 'تم الحل ✔' : 'لم يُحل ✖',
+          solved ? buildVisualScoreBar(pct, isMobile) : '⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 0%',
+          formatQuestionScoreWithImprovement(qs),
+        ]);
+      }
+      structsSheetRows.push(['']);
+    });
+  }
+  if (includeChart && latestStructures.length > 0) {
+    structsSheetRows.push(...buildStructureChartRows(structures, latestStructures, isMobile, prefs.chartType));
+  }
+  const wsStructs = XLSX.utils.aoa_to_sheet(structsSheetRows);
+  applyWorksheetFormatting(
+    wsStructs,
+    structsSheetRows.length,
+    [30, 24, 30, 34],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
+    ],
+    isMobile
+  );
+  XLSX.utils.book_append_sheet(wb, wsStructs, 'سجل الهياكل والأسئلة');
+
+  const safeName = student.name.replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '_');
+  XLSX.writeFile(
+    wb,
+    `التقرير_الشامل_للطالب_${safeName}_${new Date().toISOString().split('T')[0]}.xlsx`
+  );
+}
+
+/**
+ * تصدير التقرير الشامل المدمج (الامتحانات + قسم الهياكل معاً) لطالب محدد أو لمجموعة طلاب
+ */
+export function exportCombinedAcademicAndStructuresExcel(params: {
+  students: Student[];
+  exams: Exam[];
+  allResults: ExamResult[];
+  structures: ExamStructure[];
+  structureProgress: StudentStructureProgress[];
+  options?: StructuresExportFilterOptions;
+  gradingScale?: TeacherSettings['gradingScale'];
+}) {
+  const {
+    students,
+    exams,
+    allResults,
+    structures,
+    structureProgress,
+    options = {},
+    gradingScale,
+  } = params;
+
+  const prefs = { ...getSavedExcelPreferences(), ...options };
+  const isMobile = prefs.layoutMode === 'mobile';
+  const includeChart = prefs.includeChart !== false;
+
+  // 1. Filter students
+  let filteredStudents = [...students];
+  if (options.grade && options.grade !== 'الكل') {
+    filteredStudents = filteredStudents.filter((s) => s.grade === options.grade);
+  }
+  if (options.subject && options.subject !== 'الكل') {
+    filteredStudents = filteredStudents.filter(
+      (s) => s.subject === options.subject || (Array.isArray(s.subjects) && s.subjects.includes(options.subject!))
+    );
+  }
+  if (options.group && options.group !== 'الكل') {
+    filteredStudents = filteredStudents.filter((s) => s.group === options.group);
+  }
+  if (options.term && options.term !== 'الكل') {
+    filteredStudents = filteredStudents.filter((s) => !s.term || s.term === options.term);
+  }
+  if (options.enrollmentStatus && options.enrollmentStatus !== 'الكل') {
+    if (options.enrollmentStatus === 'exclude_completed') {
+      filteredStudents = filteredStudents.filter((s) => getEffectiveEnrollmentStatus(s) !== 'completed');
+    } else {
+      filteredStudents = filteredStudents.filter((s) => getEffectiveEnrollmentStatus(s) === options.enrollmentStatus);
+    }
+  }
+  if (options.studentIds && options.studentIds.length > 0) {
+    const allowedIds = new Set(options.studentIds);
+    filteredStudents = filteredStudents.filter((s) => allowedIds.has(s.id));
+  }
+  if (options.studentLimit && options.studentLimit > 0) {
+    filteredStudents = filteredStudents.slice(0, options.studentLimit);
+  }
+
+  const validStudentIds = new Set(filteredStudents.map((s) => s.id));
+  const examMap = new Map(exams.map((e) => [e.id, e]));
+
+  let filteredResults = allResults.filter((r) => validStudentIds.has(r.studentDocId));
+  if (options.startDate) filteredResults = filteredResults.filter((r) => r.examDate >= options.startDate!);
+  if (options.endDate) filteredResults = filteredResults.filter((r) => r.examDate <= options.endDate!);
+  if (options.term && options.term !== 'الكل') {
+    filteredResults = filteredResults.filter((r) => {
+      const ex = examMap.get(r.examId);
+      return ex && ex.term ? ex.term === options.term : true;
+    });
+  }
+
+  let filteredStructures = [...structures];
+  if (options.structureCompletionStatus && options.structureCompletionStatus !== 'all') {
+    filteredStructures = filteredStructures.filter(
+      (s) => getEffectiveStructureStatus(s) === options.structureCompletionStatus
+    );
+  }
+  if (options.structureId && options.structureId !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.id === options.structureId);
+  }
+  if (options.structureIds && options.structureIds.length > 0) {
+    const sIds = new Set(options.structureIds);
+    filteredStructures = filteredStructures.filter((s) => sIds.has(s.id));
+  }
+  if (options.grade && options.grade !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.grade === options.grade);
+  }
+  if (options.term && options.term !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.term === options.term);
+  }
+  if (options.track && options.track !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.track === options.track);
+  }
+  if (options.academicYear && options.academicYear !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.academicYear === options.academicYear);
+  }
+  if (options.subject && options.subject !== 'الكل') {
+    filteredStructures = filteredStructures.filter((s) => s.subject === options.subject);
+  }
+  if (options.structureLimit && options.structureLimit > 0) {
+    filteredStructures = filteredStructures.slice(0, options.structureLimit);
+  }
+
+  const validStructIds = new Set(filteredStructures.map((s) => s.id));
+  let filteredStructProgress = structureProgress.filter(
+    (p) => validStudentIds.has(p.studentDocId) && (filteredStructures.length === 0 || validStructIds.has(p.structureId))
+  );
+  if (options.startDate || options.endDate) {
+    filteredStructProgress = filteredStructProgress.filter((p) => {
+      const d = p.date || (p.updatedAt ? p.updatedAt.split('T')[0] : '');
+      if (options.startDate && d && d < options.startDate) return false;
+      if (options.endDate && d && d > options.endDate) return false;
+      return true;
+    });
+  }
+
+  // If exactly 1 student matches, generate the rich executive single-student combined workbook
+  if (filteredStudents.length === 1) {
+    exportSingleStudentUnifiedReport({
+      student: filteredStudents[0],
+      results: filteredResults,
+      structureProgress: filteredStructProgress,
+      structures: filteredStructures.length > 0 ? filteredStructures : structures,
+      gradingScale,
+      scope: 'both',
+      options,
+    });
+    return;
+  }
+
+  const wb = XLSX.utils.book_new();
+  const cohortInsight = generateCohortReportInsights({
+    mode: options.grade && options.grade !== 'الكل' ? 'by_grade' : 'all_students',
+    contextLabel: options.grade && options.grade !== 'الكل' ? options.grade : undefined,
+    students: filteredStudents,
+    results: filteredResults,
+    structures: filteredStructures,
+    structureProgress: filteredStructProgress,
+    gradingScale,
+    lang: 'ar',
+  });
+
+  // SHEET 1: الملخص المتكامل وإفادات ولي الأمر
+  const sheet1HeaderBanner: any[][] = [
+    [
+      prefs.includeLogoHeader !== false
+        ? '📋 التقرير الشامل المدمج (الامتحانات + قسم الهياكل) — سجلات مستر محمد هشام'
+        : '📋 التقرير الشامل المدمج (الامتحانات + قسم الهياكل)',
+      '',
+      '',
+      '',
+      '',
+      '',
+    ],
+    [
+      'تاريخ التقرير:',
+      new Date().toLocaleDateString('ar-EG'),
+      'عدد الطلاب:',
+      `${filteredStudents.length} طالب`,
+      'النطاق:',
+      'الامتحانات + الهياكل معاً',
+    ],
+    ['💡 الإفادة العامة للدفعة:', cohortInsight.headline, '', '', '', ''],
+    ['شرح الحالة والتحليل:', cohortInsight.statusExplanation, '', '', '', ''],
+    ...(cohortInsight.recommendations.length > 0
+      ? [['توصيات المعلم:', cohortInsight.recommendations.join(' • '), '', '', '', '']]
+      : []),
+    [''],
+  ];
+
+  const sheet1Cols = isMobile
+    ? ['م', 'الطالب والصف', 'الامتحانات %', 'الهياكل %', 'التقييم المتكامل', 'الإفادة وشرح الحالة وتوصية ولي الأمر']
+    : [
+        'م',
+        'اسم الطالب',
+        'الصف الدراسي',
+        'حالة الملف',
+        'متوسط الامتحانات %',
+        'إنجاز وصحة الهياكل %',
+        'المؤشر المتكامل %',
+        'الرسم البياني',
+        'التقييم',
+        'الإفادة وشرح الحالة التفصيلي وتوصية ولي الأمر',
+      ];
+
+  const sheet1Rows = filteredStudents.map((st, idx) => {
+    const stRes = filteredResults.filter((r) => r.studentDocId === st.id);
+    const stProg = filteredStructProgress.filter((p) => p.studentDocId === st.id);
+    const ins = generateStudentDynamicInsights({
+      student: st,
+      results: stRes,
+      structureProgress: stProg,
+      structures: filteredStructures.length > 0 ? filteredStructures : structures,
+      gradingScale,
+      scope: 'both',
+      lang: 'ar',
+    });
+    const stStatus = ENROLLMENT_STATUS_META[getEffectiveEnrollmentStatus(st)]?.shortLabel || 'فعال';
+    const fullNote = `${ins.detailedStatusExplanation} | توصية ولي الأمر: ${ins.parentGuidance[0] || '-'}`;
+
+    if (isMobile) {
+      return [
+        idx + 1,
+        `${st.name} (${st.grade})`,
+        ins.examMetrics.count > 0 ? `${ins.examMetrics.avgPercentage}% (${ins.examMetrics.count})` : 'بدون',
+        ins.structureMetrics.uniqueStructuresCount > 0
+          ? `${ins.structureMetrics.avgAccuracyPercentage}% (${ins.structureMetrics.completionPercentage}% إنجاز)`
+          : 'بدون',
+        `${ins.overallScore}% — ${ins.tierLabel}`,
+        fullNote,
+      ];
+    }
+
+    return [
+      idx + 1,
+      st.name,
+      st.grade,
+      stStatus,
+      ins.examMetrics.count > 0 ? `${ins.examMetrics.avgPercentage}% (${ins.examMetrics.count} امتحان)` : 'لا يوجد',
+      ins.structureMetrics.uniqueStructuresCount > 0
+        ? `${ins.structureMetrics.avgAccuracyPercentage}% صحة | ${ins.structureMetrics.completionPercentage}% إنجاز`
+        : 'لا يوجد',
+      `${ins.overallScore}%`,
+      buildVisualScoreBar(ins.overallScore, false),
+      ins.tierLabel,
+      fullNote,
+    ];
+  });
+
+  const allSheet1 = [...sheet1HeaderBanner, sheet1Cols, ...sheet1Rows];
+  const ws1 = XLSX.utils.aoa_to_sheet(allSheet1);
+  applyWorksheetFormatting(
+    ws1,
+    allSheet1.length,
+    isMobile ? [5, 25, 16, 18, 22, 56] : [5, 24, 18, 14, 20, 24, 16, 26, 20, 60],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+      { s: { r: 2, c: 1 }, e: { r: 2, c: 5 } },
+      { s: { r: 3, c: 1 }, e: { r: 3, c: 5 } },
+    ],
+    isMobile
+  );
+  XLSX.utils.book_append_sheet(wb, ws1, 'الملخص المتكامل والإفادات');
+
+  // SHEET 2: سجل الامتحانات المفصل
+  const examRows: any[][] = [
+    ['📝 سجل درجات الامتحانات للطلاب المشمولين', '', '', ''],
+    ['اسم الطالب', 'الامتحان والتاريخ', 'الدرجة والنسبة %', 'التقدير والمؤشر البياني'],
+  ];
+  if (filteredResults.length === 0) {
+    examRows.push(['لا توجد نتائج امتحانات ضمن هذا النطاق', '-', '-', '-']);
+  } else {
+    filteredResults.forEach((r) => {
+      examRows.push([
+        r.studentName,
+        `${r.examTitle} (${r.examDate})`,
+        `${r.score}/${r.totalScore} (${r.percentage}%)`,
+        `${r.gradeRating} (${r.passed ? 'ناجح' : 'راسب'}) | ${buildVisualScoreBar(r.percentage, isMobile)}`,
+      ]);
+    });
+  }
+  const ws2 = XLSX.utils.aoa_to_sheet(examRows);
+  applyWorksheetFormatting(ws2, examRows.length, [26, 30, 22, 40], [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }], isMobile);
+  XLSX.utils.book_append_sheet(wb, ws2, 'سجل الامتحانات');
+
+  // SHEET 3: سجل الهياكل والأسئلة
+  const structRows: any[][] = [
+    ['📐 سجل قسم الهياكل ونسب الإنجاز والصحة للطلاب المشمولين', '', '', ''],
+    ['اسم الطالب', 'الهيكل والمحاولة', 'المحلول والإنجاز %', 'متوسط الصحة وتفصيل الأسئلة'],
+  ];
+  if (filteredStructProgress.length === 0) {
+    structRows.push(['لا توجد سجلات هياكل ضمن هذا النطاق', '-', '-', '-']);
+  } else {
+    filteredStructProgress.forEach((p) => {
+      const qSummary = (p.questionScores || [])
+        .map((qs) => `س${qs.questionNumber}:${qs.solved ? `${qs.accuracyPercentage}%` : '—'}`)
+        .join(' | ');
+      structRows.push([
+        p.studentName,
+        `${p.structureTitle} (${formatStructureAttemptSummary(p)})`,
+        `${p.solvedCount}/${p.totalQuestions} (${p.completionPercentage}%)`,
+        `${p.overallAccuracyPercentage}% | ${qSummary}`,
+      ]);
+    });
+  }
+  if (includeChart && filteredStructProgress.length > 0) {
+    structRows.push(['']);
+    structRows.push(...buildStructureChartRows(filteredStructures, filteredStructProgress, isMobile, prefs.chartType));
+  }
+  const ws3 = XLSX.utils.aoa_to_sheet(structRows);
+  applyWorksheetFormatting(ws3, structRows.length, [25, 32, 22, 54], [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }], isMobile);
+  XLSX.utils.book_append_sheet(wb, ws3, 'سجل الهياكل والأسئلة');
+
+  const fileTag =
+    options.grade && options.grade !== 'الكل' ? `_${options.grade.replace(/\s+/g, '_')}` : '';
+  XLSX.writeFile(wb, `التقرير_الشامل_المتكامل${fileTag}_${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 
 export interface StructuresExportFilterOptions extends ExportFilterOptions {
@@ -1743,6 +2465,14 @@ export function exportStructuresReportExcel(
     customOptions.structureCompletionStatus
   );
 
+  const cohortStructInsights = generateCohortReportInsights({
+    mode: 'structures',
+    structures: structuresForSheet,
+    structureProgress: filteredProgress,
+    students,
+    lang: 'ar',
+  });
+
   // ═══════════════════════════════════════════════════════════════════
   // SHEET 1: ملخص أداء الهياكل والطلاب (نفس تقسيم "ملخص أداء الطلاب")
   // ═══════════════════════════════════════════════════════════════════
@@ -1751,6 +2481,11 @@ export function exportStructuresReportExcel(
     ['تاريخ الاستخراج:', new Date().toLocaleDateString('ar-EG'), 'نطاق التقرير:', customOptions.filterLabel || periodLabel, 'وضع التنسيق:', isMobile ? '📱 وضع الهاتف المدمج' : '💻 الوضع المكتبي'],
     ['الصف / المسار:', `${customOptions.grade || 'كافة الصفوف'} (${trackLabel})`, 'المادة / السنة:', `${customOptions.subject || 'كافة المواد'} • ${customOptions.academicYear || 'كل السنوات'}`, 'الفصل الدراسي (الترم):', termLabel],
     ['حالة ملفات الطلاب:', statusLabel, 'نطاق حالة الهياكل:', `${structStatusFilterLabel} (${structuresForSheet.length} هيكل)`, 'سجلات الطلاب:', `${filteredProgress.length} سجل`],
+    ['💡 الإفادة العامة وشرح حالة الهياكل:', cohortStructInsights.headline, '', '', '', ''],
+    ['شرح الحالة التفصيلي:', cohortStructInsights.statusExplanation, '', '', '', ''],
+    ...(cohortStructInsights.recommendations.length > 0
+      ? [['توصية المتابعة:', cohortStructInsights.recommendations.join(' • '), '', '', '', '']]
+      : []),
     [''],
   ];
 
@@ -1769,7 +2504,7 @@ export function exportStructuresReportExcel(
         'حالة الملف والمحاولة',
         'الهيكل وحالته والمحلول %',
         'الرسم البياني لنسبة الصحة',
-        'التقييم وملاحظات الهيكل',
+        'التقييم والإفادة وشرح الحالة',
       ]
     : [
         'م',
@@ -1783,7 +2518,7 @@ export function exportStructuresReportExcel(
         'الأسئلة المحلولة والإنجاز %',
         'متوسط نسبة الصحة %',
         'الرسم البياني للصحة',
-        'التقييم وملاحظات الأداء',
+        'الإفادة الديناميكية وشرح حالة الطالب بالهيكل',
       ];
 
   const summaryRows: any[][] =
@@ -1802,12 +2537,23 @@ export function exportStructuresReportExcel(
             : 'فعال';
           const attemptText = formatStructureAttemptSummary(rec);
           const rating = getStructureAccuracyRating(rec.overallAccuracyPercentage);
-          const perfNote = getStructurePerformanceNote(
+          const missingQs: string[] = [];
+          const weakQs: string[] = [];
+          const qTotal = Math.max(1, rec.totalQuestions || rec.questionScores?.length || 1);
+          for (let q = 1; q <= qTotal; q++) {
+            const qs = (rec.questionScores || []).find((i) => i.questionNumber === q);
+            if (!qs || !qs.solved) missingQs.push(`س${q}`);
+            else if ((qs.accuracyPercentage || 0) < 70) weakQs.push(`س${q} (${qs.accuracyPercentage}%)`);
+          }
+          const basePerfNote = getStructurePerformanceNote(
             rec.solvedCount,
             rec.totalQuestions,
             rec.overallAccuracyPercentage,
             rec.notes
           );
+          const dynamicDetailNote = `${rating} — ${basePerfNote}${
+            weakQs.length > 0 ? ` | ضعيف في: ${weakQs.slice(0, 4).join('، ')}` : ''
+          }${missingQs.length > 0 ? ` | متبقي: ${missingQs.slice(0, 5).join('، ')}` : ''}`;
 
           if (isMobile) {
             return [
@@ -1816,7 +2562,7 @@ export function exportStructuresReportExcel(
               `${stStatus} | ${attemptText}`,
               `${rec.structureTitle} (${structStatusText}) | ${rec.solvedCount}/${rec.totalQuestions} (${rec.completionPercentage}%)`,
               buildVisualScoreBar(rec.overallAccuracyPercentage, true),
-              `${rating} - ${perfNote}`,
+              dynamicDetailNote,
             ];
           }
 
@@ -1832,7 +2578,7 @@ export function exportStructuresReportExcel(
             `${rec.solvedCount} / ${rec.totalQuestions} (${rec.completionPercentage}%)`,
             `${rec.overallAccuracyPercentage}%`,
             buildVisualScoreBar(rec.overallAccuracyPercentage, false),
-            `${rating} - ${perfNote}`,
+            dynamicDetailNote,
           ];
         });
 
@@ -1841,8 +2587,12 @@ export function exportStructuresReportExcel(
   applyWorksheetFormatting(
     wsSummary,
     allSummaryRows.length,
-    isMobile ? [5, 26, 22, 28, 26, 36] : [6, 24, 20, 16, 24, 24, 28, 24, 18, 16, 28, 40],
-    [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }],
+    isMobile ? [5, 26, 22, 28, 26, 44] : [6, 24, 20, 16, 24, 24, 28, 24, 18, 16, 28, 52],
+    [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+      { s: { r: 4, c: 1 }, e: { r: 4, c: 5 } },
+      { s: { r: 5, c: 1 }, e: { r: 5, c: 5 } },
+    ],
     isMobile
   );
   XLSX.utils.book_append_sheet(wb, wsSummary, 'ملخص أداء الهياكل');
@@ -1852,7 +2602,7 @@ export function exportStructuresReportExcel(
   // ═══════════════════════════════════════════════════════════════════
   const detailedReportRows: any[][] = [
     ['📐 التقارير التفصيلية للهياكل ونسب صحة كل سؤال للطلاب', '', '', ''],
-    ['(مصممة بمساحات مريحة للقراءة على الهاتف والكمبيوتر شاملة الرسم البياني لنسبة صحة كل سؤال)', '', '', ''],
+    ['(مصممة بمساحات مريحة للقراءة على الهاتف والكمبيوتر شاملة الإفادة التفصيلية والأسئلة المتبقية)', '', '', ''],
     [''],
   ];
 
@@ -1867,12 +2617,22 @@ export function exportStructuresReportExcel(
       const structMeta = structMap.get(rec.structureId);
       const attemptSummary = formatStructureAttemptSummary(rec);
       const rating = getStructureAccuracyRating(rec.overallAccuracyPercentage);
-      const perfNote = getStructurePerformanceNote(
+      const missingQs: string[] = [];
+      const weakQs: string[] = [];
+      const qTotal = Math.max(1, rec.totalQuestions || rec.questionScores?.length || 1);
+      for (let q = 1; q <= qTotal; q++) {
+        const qs = (rec.questionScores || []).find((i) => i.questionNumber === q);
+        if (!qs || !qs.solved) missingQs.push(`س${q}`);
+        else if ((qs.accuracyPercentage || 0) < 70) weakQs.push(`س${q} (${qs.accuracyPercentage}%)`);
+      }
+      const perfNote = `${getStructurePerformanceNote(
         rec.solvedCount,
         rec.totalQuestions,
         rec.overallAccuracyPercentage,
         rec.notes
-      );
+      )}${weakQs.length > 0 ? ` | يحتاج مراجعة: ${weakQs.join('، ')}` : ''}${
+        missingQs.length > 0 ? ` | متبقي: ${missingQs.join('، ')}` : ''
+      }`;
 
       detailedReportRows.push([
         `══════ [ ${idx + 1}. الطالب: ${rec.studentName} ] ══════`,
@@ -1887,7 +2647,7 @@ export function exportStructuresReportExcel(
         `المحلول: ${rec.solvedCount}/${rec.totalQuestions} (${rec.completionPercentage}%)`,
       ]);
       detailedReportRows.push([
-        'ملاحظات الأداء والتقدم:',
+        'الإفادة وشرح الحالة:',
         perfNote,
         `التقييم: ${rating}`,
         `التاريخ: ${rec.date || (rec.updatedAt ? rec.updatedAt.split('T')[0] : '-')}`,

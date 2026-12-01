@@ -3410,6 +3410,8 @@ export default function App() {
               settings={
                 settings
               }
+              structures={structures}
+              structureProgress={structureProgress}
               onOpenProfile={
                 handleOpenStudentProfile
               }

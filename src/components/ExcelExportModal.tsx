@@ -29,6 +29,7 @@ import {
   exportCustomAcademicExcel,
   exportAllDataExcel,
   exportStructuresReportExcel,
+  exportCombinedAcademicAndStructuresExcel,
   getSavedExcelPreferences,
   saveExcelPreferences,
 } from '../utils/excel';
@@ -47,7 +48,7 @@ import {
   translateSubject,
 } from '../utils/i18n';
 
-export type ExcelExportModalMode = 'academic_reports' | 'structures_reports' | 'all_data';
+export type ExcelExportModalMode = 'academic_reports' | 'structures_reports' | 'combined_reports' | 'all_data';
 export type SelectionScopeMode = 'all' | 'count' | 'specific';
 
 interface ExcelExportModalProps {
@@ -280,7 +281,11 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
     if (defaultExportMode) return defaultExportMode;
     try {
       const saved = JSON.parse(localStorage.getItem(MODAL_STATE_KEY) || '{}');
-      if (saved.exportMode === 'all_data' || saved.exportMode === 'structures_reports') {
+      if (
+        saved.exportMode === 'all_data' ||
+        saved.exportMode === 'structures_reports' ||
+        saved.exportMode === 'combined_reports'
+      ) {
         return saved.exportMode;
       }
       return 'academic_reports';
@@ -585,9 +590,9 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
     enrollmentStatusFilter,
   ]);
 
-  // Candidate students for checklist picker (sorted so structure-recorded students come first in structures mode)
+  // Candidate students for checklist picker (sorted so structure-recorded students come first in structures/combined mode)
   const candidateStudentsForPicker = useMemo(() => {
-    if (exportMode !== 'structures_reports') return filteredStudents;
+    if (exportMode !== 'structures_reports' && exportMode !== 'combined_reports') return filteredStudents;
     const recordedSet = new Set(baseMatchingStructureProgress.map(p => p.studentDocId));
     const list = [...filteredStudents];
     // Include any recorded student even if track/term differs slightly on profile
@@ -711,7 +716,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
   const hasValidStudentSelection =
     studentSelectionMode !== 'specific' || selectedStudentIds.length > 0;
   const hasValidStructureSelection =
-    exportMode !== 'structures_reports' ||
+    (exportMode !== 'structures_reports' && exportMode !== 'combined_reports') ||
     structureSelectionMode !== 'specific' ||
     selectedStructureIds.length > 0;
 
@@ -720,7 +725,9 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
     hasValidStructureSelection &&
     (exportMode === 'structures_reports'
       ? effectiveStructuresList.length > 0 || effectiveStructureProgressList.length > 0
-      : effectiveStudentsList.length > 0);
+      : exportMode === 'combined_reports'
+        ? effectiveStudentsList.length > 0 || effectiveStructureProgressList.length > 0
+        : effectiveStudentsList.length > 0);
 
   const handleExport = () => {
     if (!canExport) return;
@@ -784,6 +791,39 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
           layoutMode,
           chartType,
           includeLogoHeader,
+        });
+      } else if (exportMode === 'combined_reports') {
+        exportCombinedAcademicAndStructuresExcel({
+          students,
+          exams,
+          allResults,
+          structures,
+          structureProgress,
+          gradingScale: settings.gradingScale,
+          options: {
+            grade: selectedGrade,
+            term: selectedTerm,
+            track: selectedTrack,
+            academicYear: selectedAcademicYear,
+            subject: selectedSubject,
+            group: selectedGroup,
+            enrollmentStatus: enrollmentStatusFilter,
+            structureCompletionStatus: structureCompletionFilter,
+            structureId:
+              exportStructureIds && exportStructureIds.length === 1
+                ? exportStructureIds[0]
+                : 'الكل',
+            structureIds: exportStructureIds,
+            structureLimit: exportStructureLimit,
+            studentIds: exportStudentIds,
+            studentLimit: exportStudentLimit,
+            startDate: startDate || undefined,
+            endDate: endDate || undefined,
+            includeChart,
+            layoutMode,
+            chartType,
+            includeLogoHeader,
+          },
         });
       } else {
         exportAllDataExcel(filteredStudents, exams, allResults, settings, {
@@ -880,7 +920,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
               {tr('تنسيق ونوع التقرير المطلوب:', 'Report Format & Type:')}
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <button
                 type="button"
                 onClick={() => setExportMode('academic_reports')}
@@ -891,11 +931,11 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-bold text-xs">{tr('تقارير الطلاب الأكاديمية (مع الرسم البياني)', 'Academic Student Reports (with Chart)')}</span>
+                  <span className="font-bold text-xs">{tr('تقارير الامتحانات فقط', 'Exams Only Reports')}</span>
                   <CheckCircle2 className={`w-4 h-4 shrink-0 ${exportMode === 'academic_reports' ? 'text-amber-500' : 'text-slate-300 dark:text-slate-600'}`} />
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                  {tr('ملخص أداء الطلاب + تقارير مفصلة لكل طالب ودرجة كل امتحان وملاحظات التقدم', 'Student performance summary + per-student exam breakdown & notes')}
+                  {tr('ملخص أداء الطلاب + إفادة ديناميكية + تفاصيل كل امتحان والرسم البياني', 'Student summary + dynamic insights + exam breakdown & chart')}
                 </p>
               </button>
 
@@ -909,11 +949,29 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-bold text-xs">{tr('تقارير قسم الهياكل ونسب الأسئلة', 'Structures & Question Mastery Reports')}</span>
+                  <span className="font-bold text-xs">{tr('تقارير الهياكل فقط', 'Structures Only Reports')}</span>
                   <CheckCircle2 className={`w-4 h-4 shrink-0 ${exportMode === 'structures_reports' ? 'text-amber-500' : 'text-slate-300 dark:text-slate-600'}`} />
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                  {tr('ملخص الهياكل + تقارير مفصلة لكل طالب وسؤال + مصفوفة النسب + الرسم البياني', 'Structures summary + student question matrix + completion chart')}
+                  {tr('ملخص الهياكل + إفادة الحالة + مصفوفة الأسئلة ونسب الإنجاز + الرسم البياني', 'Structures summary + status brief + question matrix & completion chart')}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExportMode('combined_reports')}
+                className={`p-3.5 rounded-2xl border text-start transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                  exportMode === 'combined_reports'
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-950 dark:text-emerald-200 shadow-xs ring-1 ring-emerald-500/30'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-bold text-xs">{tr('كلاهما (الامتحانات + الهياكل)', 'Both (Exams + Structures)')}</span>
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 ${exportMode === 'combined_reports' ? 'text-emerald-500' : 'text-slate-300 dark:text-slate-600'}`} />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+                  {tr('تقرير متكامل لولي الأمر أو الصف يدمج الامتحانات والهياكل مع شرح الحالة والتوصيات', 'Unified parent/cohort workbook combining exams, structures & guidance')}
                 </p>
               </button>
 
@@ -931,7 +989,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                   <CheckCircle2 className={`w-4 h-4 shrink-0 ${exportMode === 'all_data' ? 'text-amber-500' : 'text-slate-300 dark:text-slate-600'}`} />
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                  {tr('ملف شامل بـ 4 شيتات: قائمة الطلاب وحالاتهم، سجل الدرجات، بيانات الامتحانات، والإحصائيات', '4-sheet workbook: students, grades ledger, exams directory & stats')}
+                  {tr('ملف شامل بـ 4 شيتات: قائمة الطلاب وحالاتهم، سجل الدرجات، الامتحانات، والإحصائيات', '4-sheet workbook: students, grades ledger, exams directory & stats')}
                 </p>
               </button>
             </div>
@@ -1179,7 +1237,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
             </div>
 
             {/* Extra Filters for Structures (Track, Year, Completion Status) */}
-            {exportMode === 'structures_reports' && (
+            {(exportMode === 'structures_reports' || exportMode === 'combined_reports') && (
               <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -1310,7 +1368,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
             )}
 
             {/* Structure Selection Scope */}
-            {exportMode === 'structures_reports' && (
+            {(exportMode === 'structures_reports' || exportMode === 'combined_reports') && (
               <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5">
@@ -1705,7 +1763,9 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                   <span>
                     {exportMode === 'structures_reports'
                       ? tr('تحديد الفترة الزمنية لرصد الهياكل:', 'Structures Date Range:')
-                      : tr('تحديد الفترة الزمنية للامتحانات:', 'Exams Date Range:')}
+                      : exportMode === 'combined_reports'
+                        ? tr('تحديد الفترة الزمنية للامتحانات والهياكل:', 'Exams & Structures Date Range:')
+                        : tr('تحديد الفترة الزمنية للامتحانات:', 'Exams Date Range:')}
                   </span>
                 </label>
                 <div className="flex items-center gap-2 text-[10px]">
@@ -1771,6 +1831,18 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                 <span>{effectiveStructuresList.length} {tr('هيكل', 'structures')}</span>
                 <span>•</span>
                 <span>{uniqueStructureStudentsCount} {tr('طالب', 'students')}</span>
+                <span>•</span>
+                <span>{effectiveStructureProgressList.length} {tr('سجل رصد', 'records')}</span>
+                <span>•</span>
+                <span>{layoutMode === 'mobile' ? tr('📱 مقاس الهاتف', '📱 Mobile') : tr('💻 مقاس الكمبيوتر', '💻 Desktop')}</span>
+              </div>
+            ) : exportMode === 'combined_reports' ? (
+              <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums font-bold text-emerald-800 dark:text-emerald-300">
+                <span>{effectiveStudentsList.length} {tr('طالب', 'students')}</span>
+                <span>•</span>
+                <span>{filteredResults.length} {tr('نتيجة امتحان', 'exam scores')}</span>
+                <span>•</span>
+                <span>{effectiveStructuresList.length} {tr('هيكل', 'structures')}</span>
                 <span>•</span>
                 <span>{effectiveStructureProgressList.length} {tr('سجل رصد', 'records')}</span>
                 <span>•</span>

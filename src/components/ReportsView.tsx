@@ -23,6 +23,8 @@ import {
   Layers,
   Sparkles,
   Hash,
+  Home,
+  BookOpen,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -40,7 +42,7 @@ import {
 import { Student, Exam, ExamResult, TeacherSettings, ExamStructure, StudentStructureProgress } from '../types';
 import { calculateStudentStats } from '../utils/grading';
 import {
-  exportSingleStudentAcademicReport,
+  exportSingleStudentUnifiedReport,
   exportCustomAcademicExcel,
   exportAllDataExcel,
   exportExamResultsExcel,
@@ -50,6 +52,12 @@ import {
   loadExcelPreferences,
   saveExcelPreferences,
 } from '../utils/excel';
+import {
+  StudentReportScope,
+  CohortReportInsights,
+  generateStudentDynamicInsights,
+  generateCohortReportInsights,
+} from '../utils/academicInsights';
 import { getEffectiveEnrollmentStatus, ENROLLMENT_STATUS_META, ENROLLMENT_STATUS_LIST } from '../utils/studentStatus';
 import {
   StructureStatusFilter,
@@ -82,6 +90,70 @@ interface ReportsViewProps {
   structureProgress?: StudentStructureProgress[];
   onOpenStudentProfile: (student: Student) => void;
 }
+
+const CohortInsightBanner: React.FC<{
+  cohort: CohortReportInsights;
+  tr: (ar: string, en: string) => string;
+}> = ({ cohort, tr }) => {
+  const tierStyles: Record<string, string> = {
+    excellent: 'from-emerald-50/80 via-white to-teal-50/50 dark:from-emerald-950/30 dark:via-slate-900 dark:to-slate-900 border-emerald-200 dark:border-emerald-800/60',
+    good: 'from-sky-50/80 via-white to-indigo-50/40 dark:from-sky-950/30 dark:via-slate-900 dark:to-slate-900 border-sky-200 dark:border-sky-800/60',
+    average: 'from-amber-50/80 via-white to-orange-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-900 border-amber-200 dark:border-amber-800/60',
+    needs_support: 'from-rose-50/80 via-white to-amber-50/40 dark:from-rose-950/30 dark:via-slate-900 dark:to-slate-900 border-rose-200 dark:border-rose-800/60',
+    no_data: 'from-slate-50 via-white to-slate-100/50 dark:from-slate-800/60 dark:via-slate-900 dark:to-slate-900 border-slate-200 dark:border-slate-700',
+  };
+
+  return (
+    <div
+      className={`rounded-2xl border bg-gradient-to-br p-4 space-y-3 shadow-xs ${
+        tierStyles[cohort.tier] || tierStyles.no_data
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+          <h4 className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
+            {tr('الإفادة الديناميكية وشرح حالة التقرير:', 'Dynamic Report Brief & Status Explanation:')}
+          </h4>
+        </div>
+        <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-white/85 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+          {cohort.headline}
+        </span>
+      </div>
+
+      <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed font-medium">
+        {cohort.statusExplanation}
+      </p>
+
+      {cohort.highlights.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {cohort.highlights.map((h, i) => (
+            <div
+              key={i}
+              className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70"
+            >
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block">
+                {h.label}
+              </span>
+              <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white font-mono">
+                {h.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {cohort.recommendations.length > 0 && (
+        <div className="pt-1 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
+          <strong className="text-amber-700 dark:text-amber-400">
+            {tr('التوصيات والخطوة التالية:', 'Recommendations & Next Steps:')}
+          </strong>
+          <span>{cohort.recommendations.join(' • ')}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   students,
@@ -171,10 +243,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [academicModalStudent, setAcademicModalStudent] = useState<Student | null>(null);
   const [previewAttachmentResult, setPreviewAttachmentResult] = useState<ExamResult | null>(null);
 
-  // Selected student for single student report
+  // Selected student & scope for single student report
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     savedReportState.selectedStudentId || students?.[0]?.id || ''
   );
+  const [singleStudentReportScope, setSingleStudentReportScope] = useState<StudentReportScope>('both');
   // Selected exam for single exam report
   const [selectedExamId, setSelectedExamId] = useState<string>(
     savedReportState.selectedExamId || exams?.[0]?.id || ''
@@ -1044,11 +1117,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* REPORT CONTENT SECTIONS */}
 
-      {/* 1. Single Student Report (Strictly: Student Name, Grade, and Exam Specifications) */}
-      {reportType === 'single_student' && currentStudent && (
+      {/* 1. Single Student Report (Exams / Structures / Both + Dynamic Parent Brief) */}
+      {reportType === 'single_student' && currentStudent && (() => {
+        const studentDynamicInsights = generateStudentDynamicInsights({
+          student: currentStudent,
+          results: currentStudentResults,
+          structureProgress: currentStudentStructures,
+          structures,
+          gradingScale: settings.gradingScale,
+          scope: singleStudentReportScope,
+          lang,
+        });
+        const scopeTextLabel =
+          singleStudentReportScope === 'exams'
+            ? tr('الامتحانات فقط', 'Exams Only')
+            : singleStudentReportScope === 'structures'
+            ? tr('الهيكل فقط', 'Structures Only')
+            : tr('كلاهما (الامتحانات + الهياكل)', 'Both (Exams + Structures)');
+
+        return (
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-7 shadow-sm border border-slate-200/80 dark:border-slate-800 space-y-6">
 
-          {/* Header Card: Strictly Student Name & Grade with Optional Logo */}
+          {/* Header Card */}
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-3.5">
               {showReportLogo && (
@@ -1069,7 +1159,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               )}
               <div>
                 <span className="text-[11px] font-bold text-amber-500 uppercase tracking-wider block mb-1">
-                  {tr('تقرير الطالب الأكاديمي', 'Student Academic Report')}
+                  {tr('تقرير الطالب الأكاديمي الشامل', 'Dynamic Student Academic Report')}
                 </span>
                 <h2 className="text-2xl font-black text-slate-900 dark:text-white">
                   {currentStudent.name}
@@ -1092,220 +1182,386 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
 
               <button
-                onClick={() => exportSingleStudentAcademicReport(currentStudent, currentStudentResults, currentStudentStats, getExportOptions())}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 rounded-xl transition-all cursor-pointer shadow-xs"
+                onClick={() =>
+                  exportSingleStudentUnifiedReport({
+                    student: currentStudent,
+                    results: currentStudentResults,
+                    structureProgress: currentStudentStructures,
+                    structures,
+                    gradingScale: settings.gradingScale,
+                    scope: singleStudentReportScope,
+                    options: getExportOptions(),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 dark:bg-emerald-500 dark:hover:bg-emerald-400 border border-emerald-500 rounded-xl transition-all cursor-pointer shadow-xs"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                {tr('تصدير التقرير لـ Excel (مع الرسم البياني)', 'Export Report to Excel (with Chart)')}
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>{tr(`تصدير Excel (${scopeTextLabel})`, `Export Excel (${scopeTextLabel})`)}</span>
               </button>
             </div>
           </div>
 
-          {/* Quick Stats: Total Exams, Average, Pass Rate, Status */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-center">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1">{tr('عدد الامتحانات', 'Total Exams')}</span>
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">{currentStudentStats.totalExams}</span>
+          {/* Scope Selector Toolbar: Exams / Structures / Both */}
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/70 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-amber-500" />
+              <span>{tr('تحديد محتوى التقرير والتصدير لهذا الطالب:', 'Select Report & Export Content Scope:')}</span>
+            </span>
+            <div className="inline-flex flex-wrap items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+              <button
+                type="button"
+                onClick={() => setSingleStudentReportScope('exams')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  singleStudentReportScope === 'exams'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>{tr('الامتحانات فقط', 'Exams Only')} ({currentStudentResults.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSingleStudentReportScope('structures')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  singleStudentReportScope === 'structures'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{tr('الهيكل فقط', 'Structures Only')} ({currentStudentStructures.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSingleStudentReportScope('both')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  singleStudentReportScope === 'both'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{tr('كلاهما (الامتحانات + الهياكل)', 'Both (Exams + Structures)')}</span>
+              </button>
             </div>
+          </div>
 
-            <div className="p-3.5 bg-amber-500/10 dark:bg-amber-500/15 rounded-2xl border border-amber-500/20 text-center">
-              <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 block mb-1">{tr('المتوسط العام', 'Overall Average')}</span>
-              <span className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono">{currentStudentStats.averagePercentage}%</span>
-            </div>
-
-            <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 text-center">
-              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 block mb-1">{tr('نسبة النجاح', 'Pass Rate')}</span>
-              <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{currentStudentStats.passRate}%</span>
-            </div>
-
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-center">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1">{tr('التقييم العام', 'Overall Rating')}</span>
-              <span className="text-base font-black text-slate-900 dark:text-white block mt-1">
-                {currentStudentStats.status === 'ممتاز'
-                  ? tr('ممتاز', 'Excellent')
-                  : currentStudentStats.status === 'جيد'
-                  ? tr('جيد', 'Good')
-                  : currentStudentStats.status === 'يحتاج متابعة'
-                  ? tr('يحتاج متابعة', 'Needs Follow-up')
-                  : currentStudentStats.status}
+          {/* Dynamic Parent Brief & Status Explanation Card */}
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-800/50 bg-gradient-to-br from-amber-50/70 via-white to-slate-50 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-900 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/70 dark:border-slate-700 pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-amber-500 shrink-0" />
+                <div>
+                  <h4 className="font-black text-slate-900 dark:text-white text-sm sm:text-base">
+                    {tr('الإفادة التفصيلية لولي الأمر وشرح حالة الطالب', 'Dynamic Parent Brief & Status Explanation')}
+                  </h4>
+                  <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mt-0.5">
+                    {studentDynamicInsights.headlineSummary}
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-xl text-xs font-black border bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 font-mono">
+                {studentDynamicInsights.overallScore}% — {studentDynamicInsights.tierLabel}
               </span>
             </div>
-          </div>
 
-          {/* Progress Notes */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            <div className="flex items-center gap-2 mb-1 font-bold text-slate-900 dark:text-white text-sm">
-              <TrendingUp className="w-4 h-4 text-amber-500" />
-              <span>{tr('ملاحظات التقدم ومسار التطور:', 'Progress & Trend Notes:')}</span>
-            </div>
-            <p className="font-medium text-slate-600 dark:text-slate-300">
-              {currentStudentStats.trendMessage}
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed font-semibold">
+              {studentDynamicInsights.detailedStatusExplanation}
             </p>
+
+            {singleStudentReportScope === 'both' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70">
+                  <strong className="text-amber-700 dark:text-amber-400 block mb-1">
+                    📝 {tr('تحليل أداء الامتحانات:', 'Exams Analysis:')}
+                  </strong>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {studentDynamicInsights.examsNarrative}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70">
+                  <strong className="text-indigo-700 dark:text-indigo-400 block mb-1">
+                    📐 {tr('تحليل أداء الهياكل:', 'Structures Analysis:')}
+                  </strong>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {studentDynamicInsights.structuresNarrative}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
+              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/50 space-y-1">
+                <strong className="text-emerald-800 dark:text-emerald-300 flex items-center gap-1 text-xs">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{tr('نقاط القوة والإنجاز', 'Strengths')}</span>
+                </strong>
+                <ul className="list-disc ps-4 space-y-1 text-emerald-900 dark:text-emerald-200">
+                  {studentDynamicInsights.strengths.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-800/50 space-y-1">
+                <strong className="text-rose-800 dark:text-rose-300 flex items-center gap-1 text-xs">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>{tr('نقاط تحتاج دعماً ومراجعة', 'Areas Needing Support')}</span>
+                </strong>
+                {studentDynamicInsights.improvementAreas.length === 0 ? (
+                  <p className="text-emerald-700 dark:text-emerald-300 font-medium">
+                    {tr('لا توجد فجوات حرجة حالياً — أداء مطمئن.', 'No critical gaps currently.')}
+                  </p>
+                ) : (
+                  <ul className="list-disc ps-4 space-y-1 text-rose-900 dark:text-rose-200">
+                    {studentDynamicInsights.improvementAreas.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-800/50 space-y-1">
+                <strong className="text-sky-800 dark:text-sky-300 flex items-center gap-1 text-xs">
+                  <Home className="w-3.5 h-3.5" />
+                  <span>{tr('توصيات عملية لولي الأمر', 'Parent Guidance')}</span>
+                </strong>
+                <ul className="list-disc ps-4 space-y-1 text-sky-900 dark:text-sky-200">
+                  {studentDynamicInsights.parentGuidance.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </div>
 
-          {/* Interactive Dynamic Chart Switcher for Single Student */}
-          {currentStudentResults.length > 0 && (
-            <DynamicGradesChart
-              mode="student_timeline"
-              results={currentStudentResults}
-              title={tr(`الرسم البياني لدرجات الطالب: ${currentStudent.name}`, `Grades Chart for Student: ${currentStudent.name}`)}
-              subtitle={tr(
-                'يمكنك التبديل بين الأعمدة، الدائرة، المساحة، المنحنى، أو الرادار (يتم حفظ اختيارك تلقائياً)',
-                'Switch between bar, pie, area, line, or radar charts (preference saved automatically)'
-              )}
-              storageKey="REPORTS_SINGLE_STUDENT"
-              height={260}
-            />
-          )}
-
-          {/* Exam Results Table (Score of each exam individually) */}
-          <div className="space-y-3">
-            <h4 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
-              <Award className="w-4 h-4 text-amber-500" />
-              <span>{tr(`درجة كل امتحان على حدة (${currentStudentResults.length} امتحان)`, `Individual Exam Scores (${currentStudentResults.length} exams)`)}</span>
-            </h4>
-
-            {currentStudentResults.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 text-xs">
-                {tr('لا توجد امتحانات مسجلة لهذا الطالب خلال الفترة المحددة', 'No exams recorded for this student in the selected period')}
-              </div>
+          {/* Quick Stats Row (Dynamic to Selected Scope) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {singleStudentReportScope === 'structures' ? (
+              <>
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-center">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1">{tr('عدد الهياكل', 'Structures Count')}</span>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">{studentDynamicInsights.structureMetrics.uniqueStructuresCount}</span>
+                </div>
+                <div className="p-3.5 bg-indigo-500/10 dark:bg-indigo-500/15 rounded-2xl border border-indigo-500/20 text-center">
+                  <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 block mb-1">{tr('الأسئلة المحلولة', 'Solved Questions')}</span>
+                  <span className="text-xl font-black text-indigo-600 dark:text-indigo-400 font-mono">{studentDynamicInsights.structureMetrics.solvedCount}/{studentDynamicInsights.structureMetrics.totalQuestions}</span>
+                </div>
+                <div className="p-3.5 bg-amber-500/10 dark:bg-amber-500/15 rounded-2xl border border-amber-500/20 text-center">
+                  <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 block mb-1">{tr('نسبة الإنجاز', 'Completion %')}</span>
+                  <span className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono">{studentDynamicInsights.structureMetrics.completionPercentage}%</span>
+                </div>
+                <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 text-center">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 block mb-1">{tr('متوسط الصحة', 'Avg Accuracy')}</span>
+                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{studentDynamicInsights.structureMetrics.avgAccuracyPercentage}%</span>
+                </div>
+              </>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700/80 rounded-2xl">
-                <table className="w-full text-start text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold border-b border-slate-200 dark:border-slate-700">
-                    <tr>
-                      <th className="py-3 px-3.5">{tr('اسم الامتحان', 'Exam Title')}</th>
-                      <th className="py-3 px-3 text-center">{tr('التاريخ', 'Date')}</th>
-                      <th className="py-3 px-3 text-center">{tr('الدرجة', 'Score')}</th>
-                      <th className="py-3 px-3 text-center">{tr('النسبة', 'Percentage')}</th>
-                      <th className="py-3 px-3 text-center">{tr('التقدير', 'Rating')}</th>
-                      <th className="py-3 px-3 text-center">{tr('النتيجة', 'Result')}</th>
-                      <th className="py-3 px-3 text-center">{tr('إثبات ومرفق', 'Attachment')}</th>
-                      <th className="py-3 px-3.5">{tr('ملاحظات الامتحان', 'Notes')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
-                    {currentStudentResults.map(r => (
-                      <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                        <td className="py-3 px-3.5 font-bold text-slate-900 dark:text-white">{r.examTitle}</td>
-                        <td className="py-3 px-3 text-center text-slate-500 dark:text-slate-400 font-mono text-[11px]">{r.examDate}</td>
-                        <td className="py-3 px-3 text-center font-mono font-bold text-slate-800 dark:text-slate-100">
-                          {r.score} <span className="text-slate-400 dark:text-slate-500 font-normal">/ {r.totalScore}</span>
-                        </td>
-                        <td className="py-3 px-3 text-center font-mono font-bold text-amber-600 dark:text-amber-400">{r.percentage}%</td>
-                        <td className="py-3 px-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                            {r.gradeRating}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-center">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            r.passed
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
-                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50'
-                          }`}>
-                            {r.passed ? tr('ناجح', 'Passed') : tr('راسب', 'Failed')}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-center">
-                          <div className="flex items-center justify-center">
-                            <AttachmentThumbnail
-                              attachment={r.attachment}
-                              size="sm"
-                              readOnly={true}
-                              tooltipPrefix={`${tr('امتحان:', 'Exam:')} ${r.examTitle}`}
-                              onClick={() => setPreviewAttachmentResult(r)}
-                            />
-                          </div>
-                        </td>
-                        <td className="py-3 px-3.5 text-slate-500 dark:text-slate-400 text-[11px]">{r.notes || '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-center">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1">{tr('عدد الامتحانات', 'Total Exams')}</span>
+                  <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">{currentStudentStats.totalExams}</span>
+                </div>
+
+                <div className="p-3.5 bg-amber-500/10 dark:bg-amber-500/15 rounded-2xl border border-amber-500/20 text-center">
+                  <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 block mb-1">{tr('المتوسط العام', 'Overall Average')}</span>
+                  <span className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono">{currentStudentStats.averagePercentage}%</span>
+                </div>
+
+                <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 text-center">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 block mb-1">{tr('نسبة النجاح', 'Pass Rate')}</span>
+                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{currentStudentStats.passRate}%</span>
+                </div>
+
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-center">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1">{tr('التقييم العام', 'Overall Rating')}</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white block mt-1">
+                    {studentDynamicInsights.tierLabel}
+                  </span>
+                </div>
+              </>
             )}
           </div>
 
-          {/* Student Structures (الهياكل) Progress inside Single Student Report */}
-          {currentStudentStructures.length > 0 && (
+          {/* EXAMS SECTION (shown when scope !== 'structures') */}
+          {singleStudentReportScope !== 'structures' && (
+            <>
+              {/* Interactive Dynamic Chart Switcher for Single Student */}
+              {currentStudentResults.length > 0 && (
+                <DynamicGradesChart
+                  mode="student_timeline"
+                  results={currentStudentResults}
+                  title={tr(`الرسم البياني لدرجات الطالب: ${currentStudent.name}`, `Grades Chart for Student: ${currentStudent.name}`)}
+                  subtitle={tr(
+                    'يمكنك التبديل بين الأعمدة، الدائرة، المساحة، المنحنى، أو الرادار (يتم حفظ اختيارك تلقائياً)',
+                    'Switch between bar, pie, area, line, or radar charts (preference saved automatically)'
+                  )}
+                  storageKey="REPORTS_SINGLE_STUDENT"
+                  height={260}
+                />
+              )}
+
+              {/* Exam Results Table (Score of each exam individually) */}
+              <div className="space-y-3">
+                <h4 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-500" />
+                  <span>{tr(`درجة كل امتحان على حدة (${currentStudentResults.length} امتحان)`, `Individual Exam Scores (${currentStudentResults.length} exams)`)}</span>
+                </h4>
+
+                {currentStudentResults.length === 0 ? (
+                  <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 text-xs">
+                    {tr('لا توجد امتحانات مسجلة لهذا الطالب خلال الفترة المحددة', 'No exams recorded for this student in the selected period')}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-700/80 rounded-2xl">
+                    <table className="w-full text-start text-xs">
+                      <thead className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold border-b border-slate-200 dark:border-slate-700">
+                        <tr>
+                          <th className="py-3 px-3.5">{tr('اسم الامتحان', 'Exam Title')}</th>
+                          <th className="py-3 px-3 text-center">{tr('التاريخ', 'Date')}</th>
+                          <th className="py-3 px-3 text-center">{tr('الدرجة', 'Score')}</th>
+                          <th className="py-3 px-3 text-center">{tr('النسبة', 'Percentage')}</th>
+                          <th className="py-3 px-3 text-center">{tr('التقدير', 'Rating')}</th>
+                          <th className="py-3 px-3 text-center">{tr('النتيجة', 'Result')}</th>
+                          <th className="py-3 px-3 text-center">{tr('إثبات ومرفق', 'Attachment')}</th>
+                          <th className="py-3 px-3.5">{tr('ملاحظات الامتحان', 'Notes')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                        {currentStudentResults.map(r => (
+                          <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                            <td className="py-3 px-3.5 font-bold text-slate-900 dark:text-white">{r.examTitle}</td>
+                            <td className="py-3 px-3 text-center text-slate-500 dark:text-slate-400 font-mono text-[11px]">{r.examDate}</td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-slate-800 dark:text-slate-100">
+                              {r.score} <span className="text-slate-400 dark:text-slate-500 font-normal">/ {r.totalScore}</span>
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-amber-600 dark:text-amber-400">{r.percentage}%</td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                {r.gradeRating}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                r.passed
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
+                                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50'
+                              }`}>
+                                {r.passed ? tr('ناجح', 'Passed') : tr('راسب', 'Failed')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <div className="flex items-center justify-center">
+                                <AttachmentThumbnail
+                                  attachment={r.attachment}
+                                  size="sm"
+                                  readOnly={true}
+                                  tooltipPrefix={`${tr('امتحان:', 'Exam:')} ${r.examTitle}`}
+                                  onClick={() => setPreviewAttachmentResult(r)}
+                                />
+                              </div>
+                            </td>
+                            <td className="py-3 px-3.5 text-slate-500 dark:text-slate-400 text-[11px]">{r.notes || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* STRUCTURES SECTION (shown when scope !== 'exams') */}
+          {singleStudentReportScope !== 'exams' && (
             <div className="space-y-3 pt-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-amber-500" />
-                  <span>{tr(`سجل الطالب في قسم الهياكل (${currentStudentStructures.length} هيكل)`, `Student Structures Record (${currentStudentStructures.length})`)}</span>
+                  <Layers className="w-4 h-4 text-indigo-500" />
+                  <span>{tr(`سجل الطالب في قسم الهياكل (${currentStudentStructures.length} سجل)`, `Student Structures Record (${currentStudentStructures.length})`)}</span>
                 </h4>
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportSingleStudentStructuresReport(
-                      currentStudent,
-                      currentStudentStructures,
-                      structures,
-                      getExportOptions()
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 rounded-xl transition cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>{tr('تصدير هياكل الطالب (Excel بنفس تنسيق التقرير)', 'Export Student Structures (Excel)')}</span>
-                </button>
+                {currentStudentStructures.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportSingleStudentStructuresReport(
+                        currentStudent,
+                        currentStudentStructures,
+                        structures,
+                        getExportOptions()
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 rounded-xl transition cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>{tr('تصدير الهياكل فقط (Excel)', 'Export Structures Only (Excel)')}</span>
+                  </button>
+                )}
               </div>
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700/80 rounded-2xl">
-                <table className="w-full text-start text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold border-b border-slate-200 dark:border-slate-700">
-                    <tr>
-                      <th className="py-2.5 px-3">{tr('الهيكل', 'Structure')}</th>
-                      <th className="py-2.5 px-3">{tr('الصف / الفصل / المسار / السنة / المادة', 'Grade / Term / Track / Year / Subject')}</th>
-                      <th className="py-2.5 px-3 text-center">{tr('الأسئلة المحلولة', 'Solved Questions')}</th>
-                      <th className="py-2.5 px-3 text-center">{tr('متوسط الصحة %', 'Avg Accuracy %')}</th>
-                      <th className="py-2.5 px-3">{tr('نسبة صحة كل سؤال', 'Per-Question Accuracy')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
-                    {currentStudentStructures.map((rec) => (
-                      <tr key={rec.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="py-2.5 px-3 font-extrabold text-slate-900 dark:text-white">
-                          {rec.structureTitle}
-                        </td>
-                        <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
-                          {translateGrade(rec.grade, lang)} • {translateTerm(rec.term, lang)} • {translateTrack(rec.track, lang)} • {rec.academicYear} • {translateSubject(rec.subject, lang)}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-900 dark:text-white">
-                          {rec.solvedCount} / {rec.totalQuestions} ({rec.completionPercentage}%)
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">
-                          {rec.overallAccuracyPercentage}%
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="flex flex-wrap gap-1 font-mono tabular-nums">
-                            {(rec.questionScores || []).map((qs) => (
-                              <span
-                                key={qs.questionNumber}
-                                className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                                  !qs.solved
-                                    ? 'bg-slate-50 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
-                                    : qs.accuracyPercentage >= 80
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                                    : qs.accuracyPercentage >= 50
-                                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                                    : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                }`}
-                              >
-                                {tr('س', 'Q')}{qs.questionNumber}: {qs.solved ? `${qs.accuracyPercentage}%` : '—'}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
+
+              {currentStudentStructures.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 text-xs">
+                  {tr('لا توجد هياكل مرصودة لهذا الطالب في الفصل المحدد حتى الآن', 'No structure records logged for this student in the selected term yet')}
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-700/80 rounded-2xl">
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold border-b border-slate-200 dark:border-slate-700">
+                      <tr>
+                        <th className="py-2.5 px-3">{tr('الهيكل', 'Structure')}</th>
+                        <th className="py-2.5 px-3">{tr('الصف / الفصل / المسار / المادة', 'Grade / Term / Track / Subject')}</th>
+                        <th className="py-2.5 px-3 text-center">{tr('الأسئلة المحلولة', 'Solved Questions')}</th>
+                        <th className="py-2.5 px-3 text-center">{tr('متوسط الصحة %', 'Avg Accuracy %')}</th>
+                        <th className="py-2.5 px-3">{tr('نسبة صحة كل سؤال', 'Per-Question Accuracy')}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                      {currentStudentStructures.map((rec) => (
+                        <tr key={rec.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                          <td className="py-2.5 px-3 font-extrabold text-slate-900 dark:text-white">
+                            {rec.structureTitle}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
+                            {translateGrade(rec.grade, lang)} • {translateTerm(rec.term, lang)} • {translateTrack(rec.track, lang)} • {translateSubject(rec.subject, lang)}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-900 dark:text-white">
+                            {rec.solvedCount} / {rec.totalQuestions} ({rec.completionPercentage}%)
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">
+                            {rec.overallAccuracyPercentage}%
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-wrap gap-1 font-mono tabular-nums">
+                              {(rec.questionScores || []).map((qs) => (
+                                <span
+                                  key={qs.questionNumber}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                                    !qs.solved
+                                      ? 'bg-slate-50 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                                      : qs.accuracyPercentage >= 80
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                      : qs.accuracyPercentage >= 50
+                                      ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                  }`}
+                                >
+                                  {tr('س', 'Q')}{qs.questionNumber}: {qs.solved ? `${qs.accuracyPercentage}%` : '—'}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 2. All Students Report */}
       {reportType === 'all_students' && (
@@ -1355,6 +1611,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
             </div>
           </div>
+
+          <CohortInsightBanner
+            tr={tr}
+            cohort={generateCohortReportInsights({
+              mode: 'all_students',
+              students: filteredStudents,
+              results: dateFilteredResults,
+              structures,
+              structureProgress,
+              gradingScale: settings.gradingScale,
+              lang,
+            })}
+          />
 
           {/* Multi-Selection Toolbar for Export */}
           {filteredStudents.length > 0 && (
@@ -1436,12 +1705,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-3 px-3 text-center">{tr('أعلى %', 'High %')}</th>
                   <th className="py-3 px-3 text-center">{tr('نسبة النجاح', 'Pass Rate')}</th>
                   <th className="py-3 px-3 text-center">{tr('التقييم', 'Rating')}</th>
+                  <th className="py-3 px-3">{tr('الإفادة وشرح الحالة', 'Dynamic Brief & Status')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="py-8 text-center text-slate-400 text-xs">
+                    <td colSpan={12} className="py-8 text-center text-slate-400 text-xs">
                       {tr(
                         'لا يوجد طلاب يطابقون الفلاتر المحددة (يمكنك تغيير الفصل الدراسي أو حالة الملف)',
                         'No students match the selected filters (try changing the term or file status)'
@@ -1454,6 +1724,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     const stStats = calculateStudentStats(res, settings.gradingScale);
                     const stMeta = ENROLLMENT_STATUS_META[getEffectiveEnrollmentStatus(st)];
                     const isChecked = selectedExportStudentIds.includes(st.id);
+                    const stProg = structureProgress.filter(p => p.studentDocId === st.id);
+                    const stBrief = generateStudentDynamicInsights({
+                      student: st,
+                      results: res,
+                      structureProgress: stProg,
+                      structures,
+                      gradingScale: settings.gradingScale,
+                      scope: stProg.length > 0 ? 'both' : 'exams',
+                      lang,
+                    });
                     return (
                       <tr
                         key={st.id}
@@ -1500,6 +1780,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             ? tr('يحتاج متابعة', 'Needs Follow-up')
                             : stStats.status}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs">
+                        {stBrief.shortRowExplanation}
                       </td>
                       </tr>
                     );
@@ -1550,6 +1833,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 : tr('تصدير نتائج الامتحان إلى Excel (مع الرسم البياني)', 'Export Exam Results to Excel (with Chart)')}
             </button>
           </div>
+
+          <CohortInsightBanner
+            tr={tr}
+            cohort={generateCohortReportInsights({
+              mode: 'single_exam',
+              targetExam: currentExam,
+              results: currentExamResults,
+              students,
+              lang,
+            })}
+          />
 
           {/* Dynamic Multi-Shape Grade Distribution Chart */}
           {currentExamResults.length > 0 && (
@@ -1799,12 +2093,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-2.5 px-3 text-center">{tr('التقدير', 'Rating')}</th>
                   <th className="py-2.5 px-3 text-center">{tr('الحالة', 'Status')}</th>
                   <th className="py-2.5 px-3 text-center">{tr('مرفق / إثبات', 'Attachment')}</th>
-                  <th className="py-2.5 px-3">{tr('ملاحظات', 'Notes')}</th>
+                  <th className="py-2.5 px-3">{tr('الإفادة وشرح الحالة والملاحظات', 'Dynamic Status & Notes')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
                 {currentExamResults.map((r, i) => {
                   const isChecked = selectedExportStudentIds.includes(r.studentDocId);
+                  const examAvg = currentExamResults.length > 0
+                    ? Math.round(currentExamResults.reduce((a, b) => a + b.percentage, 0) / currentExamResults.length)
+                    : 0;
+                  const diffAvg = Math.round(r.percentage - examAvg);
+                  const rowExplanation = r.passed
+                    ? r.percentage >= 90
+                      ? tr(`أداء متفوق (${diffAvg >= 0 ? `+${diffAvg}%` : `${diffAvg}%`} عن المتوسط)`, `Distinguished (${diffAvg >= 0 ? `+${diffAvg}%` : `${diffAvg}%`} vs avg)`)
+                      : tr(`ناجح (${diffAvg >= 0 ? `أعلى من المتوسط بـ +${diffAvg}%` : `أقل من المتوسط بـ ${Math.abs(diffAvg)}%`})`, `Passed (${diffAvg >= 0 ? `+${diffAvg}%` : `${diffAvg}%`} vs avg)`)
+                    : tr(`يحتاج مراجعة (أقل من النجاح بـ ${Math.max(0, currentExam.passScore - r.score)} درجة)`, `Needs review (${Math.max(0, currentExam.passScore - r.score)} pts below pass)`);
                   return (
                   <tr
                     key={r.id}
@@ -1845,7 +2148,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         />
                       </div>
                     </td>
-                    <td className="py-2 px-3 text-slate-500 dark:text-slate-400">{r.notes || '-'}</td>
+                    <td className="py-2 px-3 text-slate-600 dark:text-slate-300 text-[11px] max-w-xs">
+                      {rowExplanation}{r.notes ? ` • ${r.notes}` : ''}
+                    </td>
                   </tr>
                   );
                 })}
@@ -1913,6 +2218,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
             </div>
           </div>
+
+          <CohortInsightBanner
+            tr={tr}
+            cohort={generateCohortReportInsights({
+              mode: reportType === 'by_grade' ? 'by_grade' : 'by_group',
+              contextLabel: reportType === 'by_grade' ? translateGrade(selectedGrade, lang) : selectedGroup,
+              students: listForTab,
+              results: dateFilteredResults,
+              structures,
+              structureProgress,
+              gradingScale: settings.gradingScale,
+              lang,
+            })}
+          />
 
           {listForTab.length > 0 && (
             <div className="p-2.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1988,6 +2307,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <th className="py-2.5 px-3 text-center">{tr('متوسط النسبة', 'Average %')}</th>
                   <th className="py-2.5 px-3 text-center">{tr('نسبة النجاح', 'Pass Rate')}</th>
                   <th className="py-2.5 px-3 text-center">{tr('التقييم', 'Rating')}</th>
+                  <th className="py-2.5 px-3">{tr('الإفادة وشرح الحالة', 'Dynamic Brief & Status')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
@@ -1995,6 +2315,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   const res = dateFilteredResults.filter(r => r.studentDocId === st.id);
                   const stStats = calculateStudentStats(res, settings.gradingScale);
                   const isChecked = selectedExportStudentIds.includes(st.id);
+                  const stProg = structureProgress.filter(p => p.studentDocId === st.id);
+                  const stBrief = generateStudentDynamicInsights({
+                    student: st,
+                    results: res,
+                    structureProgress: stProg,
+                    structures,
+                    gradingScale: settings.gradingScale,
+                    scope: stProg.length > 0 ? 'both' : 'exams',
+                    lang,
+                  });
                   return (
                     <tr
                       key={st.id}
@@ -2030,6 +2360,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             ? tr('يحتاج متابعة', 'Needs Follow-up')
                             : stStats.status}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs">
+                        {stBrief.shortRowExplanation}
                       </td>
                     </tr>
                   );
@@ -2078,6 +2411,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </span>
             </button>
           </div>
+
+          <CohortInsightBanner
+            tr={tr}
+            cohort={generateCohortReportInsights({
+              mode: 'completed_course',
+              students: completedList,
+              results: dateFilteredResults,
+              structures,
+              structureProgress,
+              gradingScale: settings.gradingScale,
+              lang,
+            })}
+          />
 
           {completedList.length > 0 && (
             <div className="p-2.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2162,6 +2508,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <th className="py-3 px-3 text-center">{tr('الامتحانات المنجزة', 'Completed Exams')}</th>
                     <th className="py-3 px-3 text-center">{tr('المعدل النهائي %', 'Final Average %')}</th>
                     <th className="py-3 px-3 text-center">{tr('التقييم النهائي', 'Final Rating')}</th>
+                    <th className="py-3 px-3">{tr('الإفادة وشرح الحالة', 'Dynamic Brief & Status')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
@@ -2170,6 +2517,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       const stStats = calculateStudentStats(res, settings.gradingScale);
                       const statusMeta = ENROLLMENT_STATUS_META['completed'];
                       const isChecked = selectedExportStudentIds.includes(st.id);
+                      const stProg = structureProgress.filter(p => p.studentDocId === st.id);
+                      const stBrief = generateStudentDynamicInsights({
+                        student: st,
+                        results: res,
+                        structureProgress: stProg,
+                        structures,
+                        gradingScale: settings.gradingScale,
+                        scope: stProg.length > 0 ? 'both' : 'exams',
+                        lang,
+                      });
                       return (
                         <tr
                           key={st.id}
@@ -2204,6 +2561,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               : stStats.status === 'يحتاج متابعة'
                               ? tr('يحتاج متابعة', 'Needs Follow-up')
                               : stStats.status}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs">
+                            {stBrief.shortRowExplanation}
                           </td>
                         </tr>
                       );
@@ -2248,7 +2608,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {tr('حدد امتحانين على الأقل من القائمة أعلاه للمقارنة بينهما', 'Select at least two exams above to compare')}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+            <div className="space-y-4 mt-4">
+              <CohortInsightBanner
+                tr={tr}
+                cohort={generateCohortReportInsights({
+                  mode: 'exam_comparison',
+                  exams: comparedExamsData.map(d => d.exam!).filter(Boolean),
+                  results: dateFilteredResults,
+                  students,
+                  lang,
+                })}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {comparedExamsData.map(({ exam, attended, avg, passRate }) => (
                 <div key={exam?.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm truncate">{exam?.title}</h4>
@@ -2270,6 +2641,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </div>
                 </div>
               ))}
+              </div>
             </div>
           )}
         </div>
@@ -2358,6 +2730,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
             </div>
           </div>
+
+          <CohortInsightBanner
+            tr={tr}
+            cohort={generateCohortReportInsights({
+              mode: 'structures',
+              structures: filteredStructuresForReport,
+              structureProgress: filteredStructureProgressForReport,
+              students,
+              lang,
+            })}
+          />
 
           {/* Sub-filters for Structures Report */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs">
@@ -2763,6 +3146,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <th className="py-2.5 px-3 text-center">{tr('الأسئلة المحلولة', 'Solved Questions')}</th>
                     <th className="py-2.5 px-3 text-center">{tr('متوسط الصحة %', 'Avg Accuracy %')}</th>
                     <th className="py-2.5 px-3">{tr('نسبة صحة كل سؤال', 'Per-Question Accuracy')}</th>
+                    <th className="py-2.5 px-3">{tr('الإفادة وشرح الحالة', 'Dynamic Status')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
@@ -2899,6 +3283,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             })}
                           </div>
                         </td>
+                        <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs">
+                          {(() => {
+                            const weakCount = (rec.questionScores || []).filter(q => q.solved && (q.accuracyPercentage || 0) < 70).length;
+                            const rem = Math.max(0, (rec.totalQuestions || 0) - (rec.solvedCount || 0));
+                            if (rec.solvedCount === 0) return tr('لم يبدأ حل أسئلة الهيكل بعد', 'Not started yet');
+                            if (rec.overallAccuracyPercentage >= 85 && rem === 0) {
+                              return tr('إتقان ممتاز ومكتمل لجميع الأسئلة', 'Excellent & complete mastery');
+                            }
+                            const parts: string[] = [];
+                            if (rem > 0) parts.push(tr(`متبقي ${rem} سؤال`, `${rem} left`));
+                            if (weakCount > 0) parts.push(tr(`${weakCount} أسئلة أقل من 70%`, `${weakCount} below 70%`));
+                            if (parts.length === 0) parts.push(tr('مستوى جيد ومستقر', 'Good & steady progress'));
+                            return parts.join(' • ');
+                          })()}
+                        </td>
                       </tr>
                     );
                   })}
@@ -2955,6 +3354,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           settings={settings}
           structures={structures}
           structureProgress={structureProgress.filter(sp => sp.studentDocId === academicModalStudent.id)}
+          initialScope={reportType === 'single_student' ? singleStudentReportScope : reportType === 'structures' ? 'structures' : undefined}
           onClose={() => setAcademicModalStudent(null)}
         />
       )}

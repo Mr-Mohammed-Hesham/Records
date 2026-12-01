@@ -36,11 +36,15 @@ import {
 import { Student, Exam, ExamResult, TeacherSettings, ResultAttachment, StudentEnrollmentStatus, StudentStructureProgress, ExamStructure } from '../types';
 import { calculateStudentStats, getGradeRating } from '../utils/grading';
 import {
-  exportSingleStudentAcademicReport,
+  exportSingleStudentUnifiedReport,
   exportSingleStudentStructuresReport,
   getSavedExcelPreferences,
   saveExcelPreferences,
 } from '../utils/excel';
+import {
+  StudentReportScope,
+  generateStudentDynamicInsights,
+} from '../utils/academicInsights';
 import {
   ENROLLMENT_STATUS_LIST,
   ENROLLMENT_STATUS_META,
@@ -338,14 +342,40 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     setEditingResultId(null);
   };
 
+  const [profileExportScope, setProfileExportScope] = useState<StudentReportScope>('both');
+
+  const dynamicInsights = React.useMemo(
+    () =>
+      generateStudentDynamicInsights({
+        student,
+        results,
+        structureProgress,
+        structures,
+        gradingScale: settings.gradingScale,
+        scope: 'both',
+        lang,
+      }),
+    [student, results, structureProgress, structures, settings.gradingScale, lang]
+  );
+
   const handleExportExcel = () => {
     saveExcelPreferences({
       layoutMode: excelLayoutMode,
       includeChart: excelIncludeChart,
+      reportScope: profileExportScope,
     });
-    exportSingleStudentAcademicReport(student, results, stats, {
-      layoutMode: excelLayoutMode,
-      includeChart: excelIncludeChart,
+    exportSingleStudentUnifiedReport({
+      student,
+      results,
+      structureProgress,
+      structures,
+      gradingScale: settings.gradingScale,
+      scope: profileExportScope,
+      options: {
+        layoutMode: excelLayoutMode,
+        includeChart: excelIncludeChart,
+        reportScope: profileExportScope,
+      },
     });
   };
 
@@ -391,8 +421,29 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             {tr('التقرير الأكاديمي الشامل', 'Full Academic Report')}
           </button>
 
-          {/* Excel Export + Quick Mobile/Chart Toggles */}
+          {/* Excel Export + Quick Scope/Mobile/Chart Toggles */}
           <div className="flex flex-wrap items-center gap-1.5 bg-emerald-50/70 dark:bg-emerald-950/30 p-1 rounded-xl border border-emerald-200 dark:border-emerald-800/70">
+            <div className="inline-flex items-center bg-white dark:bg-slate-900 p-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-[10px]">
+              {(['exams', 'structures', 'both'] as StudentReportScope[]).map((sc) => (
+                <button
+                  key={sc}
+                  type="button"
+                  onClick={() => setProfileExportScope(sc)}
+                  className={`px-2 py-1 rounded-md font-bold cursor-pointer transition ${
+                    profileExportScope === sc
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {sc === 'exams'
+                    ? tr('امتحانات', 'Exams')
+                    : sc === 'structures'
+                    ? tr('هياكل', 'Structures')
+                    : tr('كلاهما', 'Both')}
+                </button>
+              ))}
+            </div>
+
             <button
               id="export-student-excel-btn"
               onClick={handleExportExcel}
@@ -741,18 +792,38 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Analytical Trajectory Message */}
-        <div className={`mt-4 p-4 rounded-xl border text-xs sm:text-sm font-medium flex items-start gap-3 ${
+        {/* Analytical Trajectory & Dynamic Status Explanation */}
+        <div className={`mt-4 p-4 rounded-xl border text-xs sm:text-sm font-medium space-y-2.5 ${
           stats.trend === 'improving'
-            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+            ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800/60 text-emerald-950 dark:text-emerald-100'
             : stats.trend === 'declining'
-            ? 'bg-rose-50/70 border-rose-200 text-rose-950'
-            : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+            ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/60 text-rose-950 dark:text-rose-100'
+            : 'bg-indigo-50/70 dark:bg-indigo-950/25 border-indigo-200 dark:border-indigo-800/60 text-indigo-950 dark:text-indigo-100'
         }`}>
-          <Sparkles className="w-5 h-5 shrink-0 mt-0.5 text-indigo-600" />
-          <div>
-            <span className="font-bold block mb-0.5">{tr('التقييم التحليلي لـ Mr. Mohamed Hesham:', "Mr. Mohamed Hesham's Analytical Assessment:")}</span>
-            <p className="leading-relaxed">{stats.trendMessage}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-black flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 shrink-0 text-amber-500" />
+              <span>{tr('الإفادة الديناميكية وشرح حالة الطالب (لولي الأمر والمعلم):', "Dynamic Student Brief & Status Explanation:")}</span>
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 font-mono">
+              {dynamicInsights.overallScore}% — {dynamicInsights.tierLabel}
+            </span>
+          </div>
+          <p className="font-bold leading-relaxed">{dynamicInsights.headlineSummary}</p>
+          <p className="text-xs leading-relaxed opacity-90">{dynamicInsights.detailedStatusExplanation}</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1 text-[11px]">
+            <div className="p-2.5 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60">
+              <strong className="text-emerald-700 dark:text-emerald-400 block mb-0.5">{tr('أبرز نقاط القوة:', 'Strengths:')}</strong>
+              <span>{dynamicInsights.strengths.slice(0, 2).join(' • ')}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60">
+              <strong className="text-rose-700 dark:text-rose-400 block mb-0.5">{tr('يحتاج دعم في:', 'Needs Support:')}</strong>
+              <span>{dynamicInsights.improvementAreas.length > 0 ? dynamicInsights.improvementAreas.slice(0, 2).join(' • ') : tr('لا توجد فجوات حرجة', 'No critical gaps')}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60">
+              <strong className="text-sky-700 dark:text-sky-400 block mb-0.5">{tr('توصية ولي الأمر:', 'Parent Guidance:')}</strong>
+              <span>{dynamicInsights.parentGuidance[0] || '-'}</span>
+            </div>
           </div>
         </div>
 
@@ -1463,7 +1534,9 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
           student={student}
           results={results}
           settings={settings}
+          structures={structures}
           structureProgress={structureProgress}
+          initialScope={profileExportScope}
           onClose={() => setShowAcademicReportModal(false)}
         />
       )}

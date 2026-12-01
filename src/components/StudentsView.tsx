@@ -14,7 +14,14 @@ import {
   RotateCcw,
   Award,
 } from 'lucide-react';
-import { Student, ExamResult, TeacherSettings, StudentEnrollmentStatus } from '../types';
+import {
+  Student,
+  ExamResult,
+  TeacherSettings,
+  StudentEnrollmentStatus,
+  ExamStructure,
+  StudentStructureProgress,
+} from '../types';
 import { calculateStudentStats } from '../utils/grading';
 import {
   ENROLLMENT_STATUS_LIST,
@@ -38,6 +45,8 @@ interface StudentsViewProps {
   students: Student[];
   allResults: ExamResult[];
   settings: TeacherSettings;
+  structures?: ExamStructure[];
+  structureProgress?: StudentStructureProgress[];
   onOpenProfile: (student: Student) => void;
   onAddStudent: () => void;
   onEditStudent: (student: Student) => void;
@@ -55,6 +64,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   students,
   allResults,
   settings,
+  structures = [],
+  structureProgress = [],
   onOpenProfile,
   onAddStudent,
   onEditStudent,
@@ -1069,6 +1080,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           student={academicModalStudent}
           results={allResults.filter((r) => r.studentDocId === academicModalStudent.id)}
           settings={settings}
+          structures={structures}
+          structureProgress={structureProgress.filter(
+            (sp) => sp.studentDocId === academicModalStudent.id
+          )}
           onClose={() => setAcademicModalStudent(null)}
         />
       )}
