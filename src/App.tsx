@@ -23,6 +23,7 @@ import {
   Wallet,
   BellRing,
   Kanban,
+  BookOpen,
 } from 'lucide-react';
 
 import {
@@ -38,6 +39,7 @@ import {
   OvertimeMonthlyConfig,
   TeacherTask,
   TeacherNote,
+  LessonSummaryData,
 } from './types';
 
 import {
@@ -89,6 +91,8 @@ import {
   deleteTeacherTask,
   saveTeacherNote,
   deleteTeacherNote,
+  saveLessonSummary,
+  deleteLessonSummary,
   seedSampleData,
   clearAllData,
   DEFAULT_SETTINGS,
@@ -116,6 +120,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { OvertimeView } from './components/OvertimeView';
 import { TeacherWorkspaceView } from './components/TeacherWorkspaceView';
+import { LessonSummariesView } from './components/LessonSummariesView';
 import HeshamExamApp from './hesham-exam/App';
 
 /* =========================================================
@@ -166,6 +171,7 @@ type ViewMode =
   | 'exams'
   | 'structures'
   | 'exam-generator'
+  | 'lesson-summaries'
   | 'scoring'
   | 'reports'
   | 'overtime'
@@ -232,6 +238,9 @@ export default function App() {
 
   const [teacherNotes, setTeacherNotes] =
     useState<TeacherNote[]>([]);
+
+  const [lessonSummaries, setLessonSummaries] =
+    useState<LessonSummaryData[]>([]);
 
   const [isWorkspaceDirty, setIsWorkspaceDirty] =
     useState(false);
@@ -985,6 +994,7 @@ export default function App() {
           setOvertimeMonthlyConfigs(data.overtimeMonthlyConfigs || []);
           setTeacherTasks(data.teacherTasks || []);
           setTeacherNotes(data.teacherNotes || []);
+          setLessonSummaries(data.lessonSummaries || []);
           setLoading(false);
         });
 
@@ -1000,7 +1010,8 @@ export default function App() {
               (fresh.overtimeEntries && fresh.overtimeEntries.length > 0) ||
               (fresh.overtimeMonthlyConfigs && fresh.overtimeMonthlyConfigs.length > 0) ||
               (fresh.teacherTasks && fresh.teacherTasks.length > 0) ||
-              (fresh.teacherNotes && fresh.teacherNotes.length > 0)
+              (fresh.teacherNotes && fresh.teacherNotes.length > 0) ||
+              (fresh.lessonSummaries && fresh.lessonSummaries.length > 0)
             ) {
               setStudents(fresh.students);
               setExams(fresh.exams);
@@ -1012,6 +1023,7 @@ export default function App() {
               setOvertimeMonthlyConfigs(fresh.overtimeMonthlyConfigs || []);
               setTeacherTasks(fresh.teacherTasks || []);
               setTeacherNotes(fresh.teacherNotes || []);
+              setLessonSummaries(fresh.lessonSummaries || []);
             }
           })
           .catch((err) => {
@@ -2298,6 +2310,7 @@ export default function App() {
       setOvertimeMonthlyConfigs(freshData.overtimeMonthlyConfigs || []);
       setTeacherTasks(freshData.teacherTasks || []);
       setTeacherNotes(freshData.teacherNotes || []);
+      setLessonSummaries(freshData.lessonSummaries || []);
 
       // Also refresh service worker caches if present
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -2337,6 +2350,7 @@ export default function App() {
       exams: tr('سجلات الامتحانات', 'Exams Records'),
       structures: tr('قسم الهياكل ومتابعة حل الأسئلة ونسب الصحة', 'Structures & Progress Tracking'),
       'exam-generator': tr('منصة صناعة وتوليد الامتحانات الذكية (Hesham-Exam)', 'Smart Exam Generator (Hesham-Exam)'),
+      'lesson-summaries': tr('ملخصات الدروس PDF', 'Lesson Summaries PDF Studio'),
       reports: tr('التقارير الأكاديمية والرسوم البيانية', 'Academic Reports & Analytics'),
       overtime: tr('قسم المالية وحساب الأوفر تايم', 'Finance & Overtime'),
       workspace: tr('مساحة عمل المعلم', 'Teacher Workspace'),
@@ -2563,6 +2577,12 @@ export default function App() {
       badge: null,
     },
     {
+      id: 'lesson-summaries',
+      label: tr('ملخصات الدروس PDF', 'Lesson Summaries PDF'),
+      icon: BookOpen,
+      badge: lessonSummaries.length || null,
+    },
+    {
       id: 'scoring',
       label: tr('رصد النتائج', 'Score Entry'),
       icon: CheckSquare,
@@ -2656,7 +2676,7 @@ export default function App() {
       />
 
       {/* =================================================
-          UNIFIED PLATFORM SWITCHER BAR
+          UNIFIED PLATFORM SWITCHER BAR (3 Sections)
           ================================================= */}
       <div className="bg-slate-900 dark:bg-slate-950 text-white border-b border-amber-500/30 px-2.5 sm:px-4 lg:px-6 py-1.5 z-50">
         <div className="w-full max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -2664,44 +2684,63 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (currentView === 'exam-generator') {
+                if (currentView === 'exam-generator' || currentView === 'lesson-summaries') {
                   navigateTo('dashboard');
                 }
               }}
-              className={`px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                currentView !== 'exam-generator'
+              className={`px-2.5 sm:px-3.5 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                currentView !== 'exam-generator' && currentView !== 'lesson-summaries'
                   ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm shadow-amber-500/30'
                   : 'bg-slate-800/80 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700'
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>{tr('منصة السجلات والدرجات', 'Records & Grades Platform')}</span>
+              <span>{tr('التسجيل', 'Records')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateTo('exam-generator')}
-              className={`px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2.5 sm:px-3.5 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 currentView === 'exam-generator'
                   ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm shadow-amber-500/30'
                   : 'bg-slate-800/80 text-amber-300 hover:text-amber-200 hover:bg-slate-800 border border-amber-500/30'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline sm:inline">
-                {tr('منصة صناعة وتوليد الامتحانات (Hesham-Exam)', 'Smart Exam Builder (Hesham-Exam)')}
-              </span>
-              <span className="xs:hidden sm:hidden">
-                {tr('مولد الامتحانات (AI)', 'Exam AI')}
-              </span>
+              <span>{tr('الامتحانات', 'Exams')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('lesson-summaries')}
+              className={`px-2.5 sm:px-3.5 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                currentView === 'lesson-summaries'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm shadow-amber-500/30'
+                  : 'bg-slate-800/80 text-emerald-300 hover:text-emerald-200 hover:bg-slate-800 border border-emerald-500/30'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{tr('الملخصات', 'Summaries')}</span>
+              {lessonSummaries.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                    currentView === 'lesson-summaries'
+                      ? 'bg-slate-950/20 text-slate-950'
+                      : 'bg-emerald-500/20 text-emerald-200'
+                  }`}
+                >
+                  {lessonSummaries.length}
+                </span>
+              )}
             </button>
           </div>
 
           <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 font-bold">
             <span>
               {tr(
-                'المنصة الموحدة للمستر محمد هشام (السجلات + مولد الامتحانات الذكي)',
-                'Mr. Mohamed Hesham Unified Platform (Records + Smart Exam Generator)'
+                'المنصة الموحدة للمستر محمد هشام (التسجيل • الامتحانات • الملخصات)',
+                'Mr. Mohamed Hesham Unified Platform (Records • Exams • Summaries)'
               )}
             </span>
           </div>
@@ -3585,6 +3624,16 @@ export default function App() {
             />
           )}
 
+          {currentView === 'lesson-summaries' && (
+            <LessonSummariesView
+              settings={settings}
+              savedSummaries={lessonSummaries}
+              onSaveSummary={saveLessonSummary}
+              onDeleteSummary={deleteLessonSummary}
+              onNotify={addToast}
+            />
+          )}
+
           {currentView ===
             'settings' && (
             <SettingsView
@@ -3862,6 +3911,7 @@ export default function App() {
           { id: 'exams', label: tr('الامتحانات', 'Exams'), icon: FileSpreadsheet, badge: exams.length },
           { id: 'structures', label: tr('الهياكل', 'Structures'), icon: Layers, badge: structures.length },
           { id: 'exam-generator', label: tr('مولد امتحان', 'Exam AI'), icon: Sparkles },
+          { id: 'lesson-summaries', label: tr('ملخصات PDF', 'PDF Notes'), icon: BookOpen, badge: lessonSummaries.length || undefined },
           { id: 'reports', label: tr('التقارير', 'Reports'), icon: BarChart3 },
           {
             id: 'overtime',

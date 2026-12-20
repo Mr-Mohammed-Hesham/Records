@@ -172,5 +172,22 @@
     max-width: 100% !important;
     width: 100% !important;
   }
+  body:has(.lesson-pdf-print-root) * {
+    visibility: hidden;
+  }
+  body:has(.lesson-pdf-print-root) .lesson-pdf-print-root,
+  body:has(.lesson-pdf-print-root) .lesson-pdf-print-root * {
+    visibility: visible !important;
+  }
+  .lesson-pdf-print-root {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    z-index: 99999 !important;
+    display: block !important;
+  }
 }
+
 

@@ -41,6 +41,7 @@ import {
   OvertimeMonthlyConfig,
   TeacherTask,
   TeacherNote,
+  LessonSummaryData,
 } from '../types';
 
 import { DEFAULT_GRADING_SCALE } from '../utils/grading';
@@ -413,6 +414,7 @@ export const CACHE_KEYS = {
   OVERTIME_MONTHS: 'mmh_cached_overtime_months',
   TEACHER_TASKS: 'mmh_cached_teacher_tasks',
   TEACHER_NOTES: 'mmh_cached_teacher_notes',
+  LESSON_SUMMARIES: 'mmh_cached_lesson_summaries',
 };
 
 export enum OperationType {
@@ -497,6 +499,7 @@ export function notifySubscribers(): void {
   const currentOvertimeMonthlyConfigs = getCachedData<OvertimeMonthlyConfig[]>(CACHE_KEYS.OVERTIME_MONTHS, []);
   const currentTeacherTasks = getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []);
   const currentTeacherNotes = getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []);
+  const currentLessonSummaries = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
 
   const data: RealtimeData = {
     students: currentStudents,
@@ -509,6 +512,7 @@ export function notifySubscribers(): void {
     overtimeMonthlyConfigs: currentOvertimeMonthlyConfigs,
     teacherTasks: currentTeacherTasks,
     teacherNotes: currentTeacherNotes,
+    lessonSummaries: currentLessonSummaries,
   };
 
   realtimeSubscribers.forEach((cb) => {
@@ -1948,6 +1952,65 @@ export async function deleteTeacherNote(noteId: string): Promise<void> {
 }
 
 /* =========================================================
+   LESSON SUMMARIES PDF (قسم ملخصات الدروس PDF)
+   ========================================================= */
+
+export async function saveLessonSummary(
+  summary: LessonSummaryData
+): Promise<LessonSummaryData> {
+  const docId =
+    summary.id && summary.id.trim() !== ''
+      ? summary.id
+      : doc(collection(db, 'lessonSummaries')).id;
+  const now = new Date().toISOString();
+
+  const fullSummary: LessonSummaryData = {
+    ...summary,
+    id: docId,
+    createdAt: summary.createdAt || now,
+    updatedAt: now,
+  };
+
+  const current = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
+  const updated = [fullSummary, ...current.filter((s) => s.id !== docId)];
+  try {
+    localStorage.setItem(CACHE_KEYS.LESSON_SUMMARIES, JSON.stringify(updated));
+  } catch {
+    // Browser localStorage is ~5MB; fall back to keeping the newest 20 locally while Firestore keeps all
+    try {
+      localStorage.setItem(CACHE_KEYS.LESSON_SUMMARIES, JSON.stringify(updated.slice(0, 20)));
+    } catch {
+      // ignore if browser storage is completely full
+    }
+  }
+  notifySubscribers();
+
+  try {
+    const { id: _ignoreId, ...payload } = fullSummary;
+    await setDoc(doc(db, 'lessonSummaries', docId), sanitizeForFirestore(payload));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `lessonSummaries/${docId}`);
+  }
+
+  return fullSummary;
+}
+
+export async function deleteLessonSummary(summaryId: string): Promise<void> {
+  const current = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
+  setCachedData(
+    CACHE_KEYS.LESSON_SUMMARIES,
+    current.filter((s) => s.id !== summaryId)
+  );
+  notifySubscribers();
+
+  try {
+    await deleteDoc(doc(db, 'lessonSummaries', summaryId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `lessonSummaries/${summaryId}`);
+  }
+}
+
+/* =========================================================
    ALL DATA REALTIME
    ========================================================= */
 
@@ -1962,6 +2025,7 @@ export interface RealtimeData {
   overtimeMonthlyConfigs: OvertimeMonthlyConfig[];
   teacherTasks: TeacherTask[];
   teacherNotes: TeacherNote[];
+  lessonSummaries: LessonSummaryData[];
 }
 
 /**
@@ -1981,6 +2045,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       overtimeMonthsSnap,
       teacherTasksSnap,
       teacherNotesSnap,
+      lessonSummariesSnap,
     ] = await Promise.allSettled([
       getDocs(collection(db, 'students')),
       getDocs(collection(db, 'exams')),
@@ -1992,6 +2057,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       getDocs(collection(db, 'overtimeMonthlyConfigs')),
       getDocs(collection(db, 'teacherTasks')),
       getDocs(collection(db, 'teacherNotes')),
+      getDocs(collection(db, 'lessonSummaries')),
     ]);
 
     let students = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
@@ -2124,6 +2190,18 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       }
     }
 
+    let lessonSummaries = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
+    if (lessonSummariesSnap.status === 'fulfilled') {
+      const items = lessonSummariesSnap.value.docs.map((item) => ({
+        id: item.id,
+        ...item.data(),
+      })) as LessonSummaryData[];
+      if (items.length > 0 || lessonSummaries.length === 0) {
+        lessonSummaries = items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        setCachedData(CACHE_KEYS.LESSON_SUMMARIES, lessonSummaries);
+      }
+    }
+
     notifySubscribers();
 
     return {
@@ -2137,6 +2215,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       overtimeMonthlyConfigs,
       teacherTasks,
       teacherNotes,
+      lessonSummaries,
     };
   } catch (err) {
     console.warn('syncAllDataFromFirestore fallback to cache:', err);
@@ -2151,6 +2230,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       overtimeMonthlyConfigs: getCachedData<OvertimeMonthlyConfig[]>(CACHE_KEYS.OVERTIME_MONTHS, []),
       teacherTasks: getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []),
       teacherNotes: getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []),
+      lessonSummaries: getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []),
     };
   }
 }
@@ -2174,6 +2254,7 @@ export function subscribeToRealtimeData(
       overtimeMonthlyConfigs: getCachedData<OvertimeMonthlyConfig[]>(CACHE_KEYS.OVERTIME_MONTHS, []),
       teacherTasks: getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []),
       teacherNotes: getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []),
+      lessonSummaries: getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []),
     });
   };
   emitCurrent();
@@ -2477,6 +2558,33 @@ export function subscribeToRealtimeData(
       activeUnsubscribers.push(unsubTeacherNotes);
     } catch (e) {
       console.warn('Error setting up teacherNotes listener:', e);
+    }
+
+    // مستمع ملخصات الدروس PDF LessonSummaries Listener
+    try {
+      const unsubLessonSummaries = onSnapshot(
+        collection(db, 'lessonSummaries'),
+        (snapshot) => {
+          const firestoreSummaries = snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as LessonSummaryData[];
+          const localCached = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
+          if (firestoreSummaries.length > 0 || localCached.length === 0) {
+            const sorted = firestoreSummaries.sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+            setCachedData(CACHE_KEYS.LESSON_SUMMARIES, sorted);
+            notifySubscribers();
+          }
+        },
+        (err) => {
+          console.warn('Realtime lessonSummaries listener warning:', err.message);
+        }
+      );
+      activeUnsubscribers.push(unsubLessonSummaries);
+    } catch (e) {
+      console.warn('Error setting up lessonSummaries listener:', e);
     }
   };
 

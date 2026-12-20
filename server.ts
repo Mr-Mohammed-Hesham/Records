@@ -4,6 +4,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import cors from "cors";
+import JSZip from "jszip";
 import { CODE_TEMPLATES } from "./src/hesham-exam/data/templates";
 import { resolveExamTitleAndGrade } from "./src/hesham-exam/utils/examMetaHelper";
 import { ensureExactQuestionCount } from "./src/hesham-exam/utils/questionCountHelper";
@@ -1139,6 +1140,888 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
     });
   }
 });
+
+// Async job store for timeout-proof lesson summary generation (survives proxy idle timeouts)
+interface LessonSummaryJob {
+  id: string;
+  status: "running" | "done" | "error";
+  stage: "analyzing" | "structuring" | "writing" | "finalizing" | "done" | "error";
+  data?: any;
+  error?: string;
+  statusCode?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const lessonSummaryJobs = new Map<string, LessonSummaryJob>();
+const LESSON_JOB_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+function pruneOldLessonJobs() {
+  const now = Date.now();
+  for (const [id, job] of lessonSummaryJobs.entries()) {
+    if (now - job.updatedAt > LESSON_JOB_TTL_MS) {
+      lessonSummaryJobs.delete(id);
+    }
+  }
+}
+
+interface LessonSummaryResult {
+  ok: boolean;
+  data?: any;
+  status?: number;
+  error?: string;
+}
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    });
+}
+
+function extractWordXmlText(xml: string): string {
+  if (!xml) return "";
+  // Normalize paragraph breaks, tabs, line breaks, and table cell separators before stripping tags
+  let s = xml
+    .replace(/<w:tab\b[^>]*\/>/g, "\t")
+    .replace(/<w:br\b[^>]*\/>/g, "\n")
+    .replace(/<w:cr\b[^>]*\/>/g, "\n")
+    .replace(/<\/w:tc>/g, " | ")
+    .replace(/<\/w:tr>/g, "\n")
+    .replace(/<\/w:p>/g, "\n");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeXmlEntities(s);
+  return s
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").replace(/^\|+|\|+$/g, "").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+function extractSlideXmlText(xml: string): string {
+  if (!xml) return "";
+  let s = xml
+    .replace(/<a:tab\b[^>]*\/>/g, "\t")
+    .replace(/<a:br\b[^>]*\/>/g, "\n")
+    .replace(/<\/a:tc>/g, " | ")
+    .replace(/<\/a:tr>/g, "\n")
+    .replace(/<\/a:p>/g, "\n");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeXmlEntities(s);
+  return s
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").replace(/^\|+|\|+$/g, "").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function extractTextFromDocx(buffer: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const parts: string[] = [];
+
+  const mainXml = zip.file("word/document.xml");
+  if (mainXml) {
+    const content = await mainXml.async("string");
+    const text = extractWordXmlText(content);
+    if (text) parts.push(text);
+  }
+
+  const extraFiles = Object.keys(zip.files)
+    .filter((name) => /^word\/(footnotes|endnotes)\.xml$/i.test(name))
+    .sort();
+  for (const fname of extraFiles) {
+    const content = await zip.file(fname)?.async("string");
+    if (content) {
+      const text = extractWordXmlText(content);
+      if (text) parts.push(text);
+    }
+  }
+
+  return parts.join("\n\n").trim();
+}
+
+async function extractTextFromPptx(buffer: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const slideEntries = Object.keys(zip.files)
+    .map((name) => {
+      const match = name.match(/^ppt\/slides\/slide(\d+)\.xml$/i);
+      return match ? { name, num: parseInt(match[1], 10) } : null;
+    })
+    .filter((x): x is { name: string; num: number } => Boolean(x))
+    .sort((a, b) => a.num - b.num);
+
+  const slideBlocks: string[] = [];
+  for (const entry of slideEntries) {
+    const slideXml = await zip.file(entry.name)?.async("string");
+    const slideText = slideXml ? extractSlideXmlText(slideXml) : "";
+
+    let notesText = "";
+    const notesFile = zip.file(`ppt/notesSlides/notesSlide${entry.num}.xml`);
+    if (notesFile) {
+      const notesXml = await notesFile.async("string");
+      notesText = extractSlideXmlText(notesXml)
+        // Filter out lone slide numbers common in PowerPoint notes footers
+        .split("\n")
+        .filter((line) => !/^\d+$/.test(line.trim()))
+        .join("\n")
+        .trim();
+    }
+
+    if (slideText || notesText) {
+      let block = `--- الشريحة ${entry.num} (Slide ${entry.num}) ---\n${slideText}`;
+      if (notesText) {
+        block += `\n[ملاحظات الشرح / Speaker Notes]:\n${notesText}`;
+      }
+      slideBlocks.push(block.trim());
+    }
+  }
+
+  return slideBlocks.join("\n\n").trim();
+}
+
+function extractReadableLegacyOfficeText(buffer: Buffer): string {
+  // Best-effort text run extraction for legacy binary .doc / .ppt files (Arabic UTF-16LE + UTF-8/ASCII)
+  const utf16Text = buffer.toString("utf16le");
+  const utf16Chunks = utf16Text.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FFA-Za-z0-9][^\x00-\x08\x0B\x0C\x0E-\x1F\uFFFD]{6,}/g) || [];
+  const filteredUtf16 = utf16Chunks
+    .map((c) => c.replace(/\s+/g, " ").trim())
+    .filter((c) => {
+      if (c.length < 10) return false;
+      const letters = (c.match(/[\u0600-\u06FFA-Za-z]/g) || []).length;
+      return letters / c.length >= 0.45 && !/(Microsoft|Times New Roman|Calibri|Normal\.dotm|Root Entry|WordDocument)/i.test(c);
+    });
+
+  if (filteredUtf16.join(" ").length >= 120) {
+    return Array.from(new Set(filteredUtf16)).join("\n").slice(0, 60000).trim();
+  }
+
+  const latinText = buffer.toString("utf8");
+  const utf8Chunks = latinText.match(/[\u0600-\u06FFA-Za-z0-9][^\x00-\x08\x0B\x0C\x0E-\x1F\uFFFD]{10,}/g) || [];
+  const filteredUtf8 = utf8Chunks
+    .map((c) => c.replace(/\s+/g, " ").trim())
+    .filter((c) => {
+      const letters = (c.match(/[\u0600-\u06FFA-Za-z]/g) || []).length;
+      return letters / c.length >= 0.5 && !/(Microsoft|Calibri|Arial|Content_Types|rels)/i.test(c);
+    });
+
+  return Array.from(new Set(filteredUtf8)).join("\n").slice(0, 60000).trim();
+}
+
+async function generateLessonSummaryPayload(
+  body: any,
+  onStage?: (stage: LessonSummaryJob["stage"]) => void
+): Promise<LessonSummaryResult> {
+  const {
+    files = [], // Array of { name?: string; mimeType: string; data: string (base64 or data URL) }
+    lessonText = "",
+    lessonTitle = "",
+    subject = "",
+    grade = "",
+    term = "",
+    teacherName = "مستر محمد هشام",
+    language = "ar", // 'ar' | 'en' | 'bilingual'
+    depth = "detailed", // 'standard' | 'detailed' | 'comprehensive'
+    includeFormulas = true,
+    includeComparison = true,
+    includeExamples = true,
+    includeQuiz = true,
+    extraInstructions = "",
+  } = body || {};
+
+  const hasFiles = Array.isArray(files) && files.length > 0;
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+
+  if (!hasFiles && !hasText) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        language === "en"
+          ? "Please upload at least one lesson file (PDF/image/text) or paste lesson content."
+          : "يرجى رفع ملف الدرس (PDF أو صورة أو ملف نصي) أو لصق نص الدرس أولاً.",
+    };
+  }
+
+  onStage?.("analyzing");
+  const ai = getGeminiClient();
+
+  const depthConfig =
+    depth === "comprehensive"
+      ? {
+          pagesTarget: "12 to 16+ full A4 pages",
+          sectionsCount: "7 to 8 deeply detailed chapters",
+          paragraphsPerSection: "3 to 4 rich pedagogical paragraphs per chapter",
+          keyPointsPerSection: "5 to 6 concise takeaways per chapter",
+          definitionsPerSection: "2 to 4 key terms with definitions & examples",
+          formulasCount: "6 to 8",
+          tablesCount: "2 to 3",
+          examplesCount: "6",
+          quizCount: "12",
+          mistakesCount: "6 to 8",
+          recapCount: "10",
+        }
+          : depth === "standard"
+          ? {
+              pagesTarget: "6 to 8 full A4 pages",
+              sectionsCount: "3 to 4 clear chapters",
+              paragraphsPerSection: "2 to 3 clear pedagogical paragraphs per chapter",
+              keyPointsPerSection: "4 takeaways per chapter",
+              definitionsPerSection: "2 key terms per chapter when relevant",
+              formulasCount: "3 to 4",
+              tablesCount: "1",
+              examplesCount: "2 to 3",
+              quizCount: "6",
+              mistakesCount: "4",
+              recapCount: "6",
+            }
+          : {
+              pagesTarget: "9 to 12 full A4 pages",
+              sectionsCount: "5 to 6 rich chapters",
+              paragraphsPerSection: "2 to 3 rich pedagogical paragraphs per chapter",
+              keyPointsPerSection: "4 to 5 concise takeaways per chapter",
+              definitionsPerSection: "2 to 3 key terms per chapter",
+              formulasCount: "5 to 6",
+              tablesCount: "2",
+              examplesCount: "4",
+              quizCount: "8 to 10",
+              mistakesCount: "5 to 6",
+              recapCount: "8",
+            };
+
+      const languageRule =
+        language === "en"
+          ? "Write ALL content strictly in clear, polished academic English (keep mathematical formulas and scientific symbols in standard notation)."
+          : language === "bilingual"
+          ? "اكتب الشرح الرئيسي بلغة عربية فصحى تعليمية سليمة ودقيقة نحوياً وإملائياً وخالية من الترجمة الحرفية الركيكة، مع إدراج المصطلحات العلمية الإنجليزية الدقيقة والقوانين بين قوسين بشكل منسّق، واستخدام علامات الترقيم العربية الصحيحة (، ؛ ؟ .)."
+          : "اكتب جميع المحتويات باللغة العربية الفصحى التعليمية السليمة نحوياً وإملائياً وبأسلوب عربي أصيل واضح ومبسّط بعيد عن الترجمة الحرفية أو الركاكة. استخدم علامات الترقيم العربية الصحيحة (، ؛ ؟ .)، واجعل العناوين والفقرات متماسكة ومقروءة بسلاسة للطالب، مع إبقاء القوانين والمعادلات والرموز العلمية بالصيغة القياسية الواضحة (مثل F = m·a أو H₂O) دون استخدام أوامر LaTeX الخام، وإضافة المصطلح الإنجليزي العلمي بين قوسين فقط عند الحاجة التعليمية.";
+
+      const systemInstruction = `You are an elite curriculum designer and master educator helping ${teacherName || "the teacher"} transform an uploaded lesson into a comprehensive, publication-grade, multi-page PDF study booklet (${depthConfig.pagesTarget}).
+
+CORE MANDATE:
+- Produce a thorough, student-friendly, exam-ready study summary grounded 100% in the uploaded lesson file(s) and text. Do NOT write a short overview or skim over details — cover every major concept, sub-topic, rule, relationship, derivation, and application present in the lesson so students can rely on this PDF to master the full lesson!
+- ${languageRule}
+- Format mathematical and scientific expressions using clean Unicode symbols (×, ÷, ±, ≈, ≠, ≤, ≥, →, √, Δ, θ, π, Ω, μ, λ, ², ³, ½, Σ, ∫) instead of raw LaTeX backslashes like \\frac or \\sqrt so they render cleanly in PDF print typography.
+- Respect the exact requested counts and structure:
+  * sections: ${depthConfig.sectionsCount}. Each section MUST include ${depthConfig.paragraphsPerSection}, ${depthConfig.keyPointsPerSection}, ${depthConfig.definitionsPerSection}, and a helpful callout (tip / warning / important / exam_note).
+  * formulas: ${includeFormulas ? `${depthConfig.formulasCount} core laws, rules, or principles (for non-math subjects, include core grammatical/scientific/conceptual rules).` : "empty array []"}
+  * comparisonTables: ${includeComparison ? `${depthConfig.tablesCount} insightful structured comparison or classification tables (at least 3 columns and 3-5 rows each).` : "empty array []"}
+  * workedExamples: ${includeExamples ? `${depthConfig.examplesCount} fully solved step-by-step examples/applications covering easy to challenging scenarios.` : "empty array []"}
+  * practiceQuestions: ${includeQuiz ? `${depthConfig.quizCount} diverse exam-style practice questions (mix of mcq with 4 options, short_answer, and true_false) with accurate correctAnswer and clear explanation.` : "empty array []"}
+  * commonMistakes: ${depthConfig.mistakesCount} common student mistakes with clear corrections.
+  * quickRecap: ${depthConfig.recapCount} crisp exam-night bullet points.
+  * studyPlan: 4 actionable steps for studying and mastering this lesson.
+- Auto-detect the exact lesson title, subject, and grade level from the uploaded material if not provided by the teacher.`;
+
+      const inputBlocks: any[] = [];
+
+      if (hasText) {
+        inputBlocks.push({
+          type: "text",
+          text: `=== LESSON TEXT / NOTES PROVIDED BY TEACHER ===\n${lessonText.trim()}`,
+        });
+      }
+
+      if (hasFiles) {
+        for (const f of files) {
+          let base64Data = String(f?.data || "");
+          if (base64Data.includes(",")) {
+            base64Data = base64Data.split(",")[1];
+          }
+          if (!base64Data) continue;
+
+          const mimeType = String(f?.mimeType || "").toLowerCase();
+          const fileName = String(f?.name || "lesson-file");
+          const lowerName = fileName.toLowerCase();
+
+          // Plain text / Markdown / CSV
+          if (
+            mimeType.startsWith("text/") ||
+            lowerName.endsWith(".md") ||
+            lowerName.endsWith(".txt") ||
+            lowerName.endsWith(".csv")
+          ) {
+            try {
+              const decoded = Buffer.from(base64Data, "base64").toString("utf-8");
+              if (decoded.trim()) {
+                inputBlocks.push({
+                  type: "text",
+                  text: `=== ATTACHED LESSON TEXT FILE (${fileName}) ===\n${decoded.slice(0, 80000)}`,
+                });
+              }
+              continue;
+            } catch {
+              // ignore decode error
+            }
+          }
+
+          // Word (.docx)
+          if (
+            lowerName.endsWith(".docx") ||
+            mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          ) {
+            try {
+              const buf = Buffer.from(base64Data, "base64");
+              const extracted = await extractTextFromDocx(buf);
+              if (!extracted || extracted.length < 15) {
+                return {
+                  ok: false,
+                  status: 400,
+                  error:
+                    language === "en"
+                      ? `Could not extract readable text from "${fileName}". If it contains only scanned images, please save it as PDF and re-upload.`
+                      : `تعذر استخراج نص مقروء من ملف وورد "${fileName}". إذا كان الملف يحتوي على صور فقط، يرجى حفظه بصيغة PDF وإعادة رفعه.`,
+                };
+              }
+              inputBlocks.push({
+                type: "text",
+                text: `=== ATTACHED WORD DOCUMENT (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+              });
+              continue;
+            } catch (err) {
+              console.error("DOCX parse error:", err);
+              return {
+                ok: false,
+                status: 400,
+                error:
+                  language === "en"
+                    ? `Could not read Word file "${fileName}". Please make sure it is not password-protected or corrupted, or export it as PDF.`
+                    : `تعذرت قراءة ملف وورد "${fileName}". تأكد أنه غير محمي بكلمة مرور أو احفظه بصيغة PDF ثم أعد رفعه.`,
+              };
+            }
+          }
+
+          // PowerPoint (.pptx)
+          if (
+            lowerName.endsWith(".pptx") ||
+            mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          ) {
+            try {
+              const buf = Buffer.from(base64Data, "base64");
+              const extracted = await extractTextFromPptx(buf);
+              if (!extracted || extracted.length < 15) {
+                return {
+                  ok: false,
+                  status: 400,
+                  error:
+                    language === "en"
+                      ? `Could not extract readable text from "${fileName}". If the slides contain only images, please export the presentation as PDF and re-upload.`
+                      : `تعذر استخراج نص مقروء من عرض باوربوينت "${fileName}". إذا كانت الشرائح عبارة عن صور فقط، يرجى تصدير العرض بصيغة PDF وإعادة رفعه.`,
+                };
+              }
+              inputBlocks.push({
+                type: "text",
+                text: `=== ATTACHED POWERPOINT PRESENTATION (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+              });
+              continue;
+            } catch (err) {
+              console.error("PPTX parse error:", err);
+              return {
+                ok: false,
+                status: 400,
+                error:
+                  language === "en"
+                    ? `Could not read PowerPoint file "${fileName}". Please make sure it is not password-protected or corrupted, or export it as PDF.`
+                    : `تعذرت قراءة ملف باوربوينت "${fileName}". تأكد أنه غير محمي بكلمة مرور أو صدّره بصيغة PDF ثم أعد رفعه.`,
+              };
+            }
+          }
+
+          // Legacy binary Word (.doc) & PowerPoint (.ppt)
+          if (
+            lowerName.endsWith(".doc") ||
+            lowerName.endsWith(".ppt") ||
+            mimeType === "application/msword" ||
+            mimeType === "application/vnd.ms-powerpoint"
+          ) {
+            try {
+              const buf = Buffer.from(base64Data, "base64");
+              const extracted = extractReadableLegacyOfficeText(buf);
+              if (!extracted || extracted.length < 40) {
+                const extLabel = lowerName.endsWith(".ppt") ? "PPTX أو PDF" : "DOCX أو PDF";
+                return {
+                  ok: false,
+                  status: 400,
+                  error:
+                    language === "en"
+                      ? `Legacy file "${fileName}" could not be read reliably. Please save it as ${extLabel} and try again.`
+                      : `صيغة الملف القديم "${fileName}" لم يُمكن قراءتها بدقة. يرجى إعادة حفظه بصيغة ${extLabel} والمحاولة مرة أخرى.`,
+                };
+              }
+              inputBlocks.push({
+                type: "text",
+                text: `=== ATTACHED LEGACY OFFICE DOCUMENT (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+              });
+              continue;
+            } catch {
+              const extLabel = lowerName.endsWith(".ppt") ? "PPTX أو PDF" : "DOCX أو PDF";
+              return {
+                ok: false,
+                status: 400,
+                error:
+                  language === "en"
+                    ? `Could not read "${fileName}". Please save it as ${extLabel} and try again.`
+                    : `تعذرت قراءة الملف "${fileName}". يرجى حفظه بصيغة ${extLabel} والمحاولة مرة أخرى.`,
+              };
+            }
+          }
+
+          // PDF
+          if (mimeType === "application/pdf" || lowerName.endsWith(".pdf")) {
+            inputBlocks.push({
+              type: "document",
+              mime_type: "application/pdf",
+              data: base64Data,
+            });
+          } else if (mimeType.startsWith("image/")) {
+            inputBlocks.push({
+              type: "image",
+              mime_type: mimeType,
+              data: base64Data,
+            });
+          }
+        }
+      }
+
+      inputBlocks.push({
+        type: "text",
+        text: `Please analyze all uploaded lesson material above and generate the complete structured JSON study booklet with these settings:
+- Preferred Lesson Title: ${lessonTitle?.trim() || "Auto-detect from lesson"}
+- Preferred Subject: ${subject?.trim() || "Auto-detect from lesson"}
+- Preferred Grade: ${grade?.trim() || "Auto-detect from lesson"}
+- Academic Term: ${term?.trim() || "General / Current Term"}
+- Teacher Name: ${teacherName?.trim() || "مستر محمد هشام"}
+- Depth Target: ${depth} (${depthConfig.pagesTarget})
+- Output Language: ${language}
+- Include Formulas/Rules: ${includeFormulas ? "YES" : "NO"}
+- Include Comparison Tables: ${includeComparison ? "YES" : "NO"}
+- Include Worked Examples: ${includeExamples ? "YES" : "NO"}
+- Include Practice Questions & Answer Key: ${includeQuiz ? "YES" : "NO"}
+- Additional Teacher Instructions: ${extraInstructions?.trim() || "None"}
+
+Make every explanation thorough, well-structured, accurate, and genuinely valuable for a student preparing for exams.`,
+      });
+
+      const responseSchema = {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          subtitle: { type: "string" },
+          subject: { type: "string" },
+          grade: { type: "string" },
+          estimatedReadMinutes: { type: "integer" },
+          executiveSummary: { type: "string" },
+          prerequisites: { type: "array", items: { type: "string" } },
+          objectives: { type: "array", items: { type: "string" } },
+          conceptPillars: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                summary: { type: "string" },
+              },
+              required: ["title", "summary"],
+            },
+          },
+          sections: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                number: { type: "integer" },
+                title: { type: "string" },
+                subtitle: { type: "string" },
+                coreIdea: { type: "string" },
+                paragraphs: { type: "array", items: { type: "string" } },
+                keyPoints: { type: "array", items: { type: "string" } },
+                definitions: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      term: { type: "string" },
+                      definition: { type: "string" },
+                      example: { type: "string" },
+                    },
+                    required: ["term", "definition"],
+                  },
+                },
+                callout: {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", enum: ["tip", "warning", "important", "exam_note"] },
+                    title: { type: "string" },
+                    body: { type: "string" },
+                  },
+                  required: ["type", "title", "body"],
+                },
+              },
+              required: ["number", "title", "coreIdea", "paragraphs", "keyPoints"],
+            },
+          },
+          formulas: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string" },
+                expression: { type: "string" },
+                variables: { type: "string" },
+                whenToUse: { type: "string" },
+                tip: { type: "string" },
+              },
+              required: ["name", "expression", "whenToUse"],
+            },
+          },
+          comparisonTables: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                description: { type: "string" },
+                headers: { type: "array", items: { type: "string" } },
+                rows: {
+                  type: "array",
+                  items: { type: "array", items: { type: "string" } },
+                },
+              },
+              required: ["title", "headers", "rows"],
+            },
+          },
+          workedExamples: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                number: { type: "integer" },
+                title: { type: "string" },
+                problem: { type: "string" },
+                given: { type: "string" },
+                required: { type: "string" },
+                steps: { type: "array", items: { type: "string" } },
+                finalAnswer: { type: "string" },
+                ideaNote: { type: "string" },
+              },
+              required: ["number", "title", "problem", "steps", "finalAnswer"],
+            },
+          },
+          practiceQuestions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                number: { type: "integer" },
+                type: { type: "string", enum: ["mcq", "short_answer", "true_false"] },
+                difficulty: { type: "string", enum: ["easy", "medium", "hard"] },
+                question: { type: "string" },
+                options: { type: "array", items: { type: "string" } },
+                correctAnswer: { type: "string" },
+                explanation: { type: "string" },
+              },
+              required: ["number", "type", "difficulty", "question", "correctAnswer", "explanation"],
+            },
+          },
+          commonMistakes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                mistake: { type: "string" },
+                correction: { type: "string" },
+              },
+              required: ["mistake", "correction"],
+            },
+          },
+          quickRecap: { type: "array", items: { type: "string" } },
+          studyPlan: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                step: { type: "string" },
+                detail: { type: "string" },
+              },
+              required: ["step", "detail"],
+            },
+          },
+        },
+        required: [
+          "title",
+          "subtitle",
+          "subject",
+          "grade",
+          "estimatedReadMinutes",
+          "executiveSummary",
+          "objectives",
+          "conceptPillars",
+          "sections",
+          "commonMistakes",
+          "quickRecap",
+          "studyPlan",
+        ],
+      };
+
+      onStage?.("structuring");
+      let interaction: any = null;
+      let lastErr: any = null;
+
+      // Advance visible stage smoothly during generation so the UI reflects real progress
+      const writeTimer = setTimeout(() => onStage?.("writing"), 10000);
+
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            interaction = await ai.interactions.create({
+              model: "gemini-helium",
+              system_instruction: systemInstruction,
+              input: inputBlocks,
+              store: false,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: responseSchema,
+              },
+            });
+            break;
+          } catch (err: any) {
+            lastErr = err;
+            if (isTransientModelError(err) && attempt < 2) {
+              await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+              continue;
+            }
+            break;
+          }
+        }
+      } finally {
+        clearTimeout(writeTimer);
+      }
+
+      if (!interaction?.output_text) {
+        console.error("Lesson summary generation failed:", lastErr);
+        const msg = lastErr?.message || "Failed to generate summary from uploaded lesson.";
+        const status =
+          lastErr?.status === 429 || String(msg).includes("429")
+            ? 429
+            : lastErr?.status === 403 || String(msg).includes("API_KEY")
+            ? 403
+            : 500;
+        return {
+          ok: false,
+          status,
+          error:
+            language === "en"
+              ? `Could not summarize the lesson: ${msg}`
+              : `تعذر تلخيص الدرس عبر الذكاء الاصطناعي: ${msg}`,
+        };
+      }
+
+      onStage?.("finalizing");
+      const rawText = interaction.output_text.trim();
+      let parsed: any;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const cleaned = rawText
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        parsed = JSON.parse(cleaned);
+      }
+
+      const normalized = {
+        title: lessonTitle?.trim() || parsed.title || (language === "en" ? "Lesson Summary" : "ملخص الدرس"),
+        subtitle: parsed.subtitle || (language === "en" ? "Comprehensive Study Booklet" : "مذكرة ملخص شامل ومنظّم للمراجعة"),
+        subject: subject?.trim() || parsed.subject || (language === "en" ? "General" : "مادة عامة"),
+        grade: grade?.trim() || parsed.grade || (language === "en" ? "All Grades" : "عام"),
+        term: term?.trim() || "",
+        language,
+        depth,
+        teacherName: teacherName?.trim() || "مستر محمد هشام",
+        estimatedReadMinutes: Number(parsed.estimatedReadMinutes) || (depth === "comprehensive" ? 45 : depth === "detailed" ? 30 : 20),
+        executiveSummary: parsed.executiveSummary || "",
+        prerequisites: Array.isArray(parsed.prerequisites) ? parsed.prerequisites : [],
+        objectives: Array.isArray(parsed.objectives) ? parsed.objectives : [],
+        conceptPillars: Array.isArray(parsed.conceptPillars) ? parsed.conceptPillars : [],
+        sections: Array.isArray(parsed.sections)
+          ? parsed.sections.map((s: any, idx: number) => ({
+              ...s,
+              number: Number(s?.number) || idx + 1,
+              paragraphs: Array.isArray(s?.paragraphs) ? s.paragraphs : [],
+              keyPoints: Array.isArray(s?.keyPoints) ? s.keyPoints : [],
+              definitions: Array.isArray(s?.definitions) ? s.definitions : [],
+            }))
+          : [],
+        formulas: includeFormulas && Array.isArray(parsed.formulas) ? parsed.formulas : [],
+        comparisonTables:
+          includeComparison && Array.isArray(parsed.comparisonTables) ? parsed.comparisonTables : [],
+        workedExamples:
+          includeExamples && Array.isArray(parsed.workedExamples)
+            ? parsed.workedExamples.map((ex: any, idx: number) => ({
+                ...ex,
+                number: Number(ex?.number) || idx + 1,
+                steps: Array.isArray(ex?.steps) ? ex.steps : [],
+              }))
+            : [],
+        practiceQuestions:
+          includeQuiz && Array.isArray(parsed.practiceQuestions)
+            ? parsed.practiceQuestions.map((q: any, idx: number) => ({
+                ...q,
+                number: Number(q?.number) || idx + 1,
+                options: Array.isArray(q?.options) ? q.options : [],
+              }))
+            : [],
+        commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
+        quickRecap: Array.isArray(parsed.quickRecap) ? parsed.quickRecap : [],
+        studyPlan: Array.isArray(parsed.studyPlan) ? parsed.studyPlan : [],
+        sourceFileNames: hasFiles ? files.map((f: any) => String(f?.name || "file")) : [],
+      };
+
+      return { ok: true, data: normalized };
+}
+
+// Fast async job start endpoint (returns jobId immediately so proxies never time out)
+app.post(
+  [
+    "/api/generate-lesson-summary/start",
+    "/api/generate-lesson-summary/start/",
+    "/Records/api/generate-lesson-summary/start",
+    "/Records/api/generate-lesson-summary/start/",
+  ],
+  (req, res) => {
+    pruneOldLessonJobs();
+    const body = req.body || {};
+    const hasFiles = Array.isArray(body.files) && body.files.length > 0;
+    const hasText = typeof body.lessonText === "string" && body.lessonText.trim().length > 0;
+
+    if (!hasFiles && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error:
+          body.language === "en"
+            ? "Please upload at least one lesson file (PDF/image/text) or paste lesson content."
+            : "يرجى رفع ملف الدرس (PDF أو صورة أو ملف نصي) أو لصق نص الدرس أولاً.",
+      });
+    }
+
+    const jobId = `lsj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job: LessonSummaryJob = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now,
+    };
+    lessonSummaryJobs.set(jobId, job);
+
+    // Run generation in background without blocking the HTTP response
+    generateLessonSummaryPayload(body, (stage) => {
+      const current = lessonSummaryJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    })
+      .then((result) => {
+        const current = lessonSummaryJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        if (result.ok) {
+          current.status = "done";
+          current.stage = "done";
+          current.data = result.data;
+        } else {
+          current.status = "error";
+          current.stage = "error";
+          current.error = result.error;
+          current.statusCode = result.status;
+        }
+      })
+      .catch((err: any) => {
+        console.error("Error in background lesson summary job:", err);
+        const current = lessonSummaryJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        current.status = "error";
+        current.stage = "error";
+        current.statusCode = 500;
+        current.error = err?.message || "حدث خطأ غير متوقع أثناء إعداد ملخص الدرس.";
+      });
+
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing",
+    });
+  }
+);
+
+// Fast async job status polling endpoint
+app.get(
+  [
+    "/api/generate-lesson-summary/status/:jobId",
+    "/api/generate-lesson-summary/status/:jobId/",
+    "/Records/api/generate-lesson-summary/status/:jobId",
+    "/Records/api/generate-lesson-summary/status/:jobId/",
+  ],
+  (req, res) => {
+    pruneOldLessonJobs();
+    const job = lessonSummaryJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "لم يتم العثور على طلب التلخيص أو انتهت صلاحيته. يرجى إعادة المحاولة.",
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : undefined,
+      error: job.status === "error" ? job.error : undefined,
+      statusCode: job.statusCode,
+    });
+  }
+);
+
+// Synchronous lesson summary endpoint (kept for backwards compatibility)
+app.post(
+  [
+    "/api/generate-lesson-summary",
+    "/api/generate-lesson-summary/",
+    "/Records/api/generate-lesson-summary",
+    "/Records/api/generate-lesson-summary/",
+  ],
+  async (req, res) => {
+    try {
+      const result = await generateLessonSummaryPayload(req.body);
+      if (result.ok) {
+        return res.json({ success: true, data: result.data });
+      }
+      return res.status(result.status || 500).json({ success: false, error: result.error || "تعذر إعداد ملخص الدرس." });
+    } catch (err: any) {
+      console.error("Error in /api/generate-lesson-summary:", err);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "حدث خطأ غير متوقع أثناء إعداد ملخص الدرس.",
+      });
+    }
+  }
+);
 
 // Explicit JSON 404 for any unhandled API routes
 app.all(["/api/*", "/Records/api/*", "/Hesham-Exam/api/*"], (_req, res) => {

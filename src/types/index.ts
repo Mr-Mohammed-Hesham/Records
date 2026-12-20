@@ -368,3 +368,113 @@ export interface TeacherNote {
   createdAt: string;
   updatedAt?: string;
 }
+
+/* =========================================================
+   LESSON SUMMARIES PDF STUDIO (قسم ملخصات الدروس PDF)
+   ========================================================= */
+
+export type LessonSummaryDepth = 'standard' | 'detailed' | 'comprehensive';
+export type LessonSummaryLanguage = 'ar' | 'en' | 'bilingual';
+export type LessonPdfThemeId = 'navy_gold' | 'emerald_science' | 'royal_indigo' | 'print_clean';
+export type LessonLogoChoice = 'institute' | 'teacher' | 'custom' | 'none';
+export type LessonLogoPosition = 'auto' | 'right' | 'left' | 'center';
+export type LessonCoverImageMode = 'full' | 'background' | 'banner';
+
+export interface LessonSummaryTerm {
+  term: string;
+  definition: string;
+  example?: string;
+}
+
+export interface LessonSummarySection {
+  number: number;
+  title: string;
+  subtitle?: string;
+  coreIdea: string;
+  paragraphs: string[];
+  keyPoints: string[];
+  definitions?: LessonSummaryTerm[];
+  callout?: {
+    type: 'tip' | 'warning' | 'important' | 'exam_note';
+    title: string;
+    body: string;
+  };
+}
+
+export interface LessonSummaryFormula {
+  name: string;
+  expression: string;
+  variables?: string;
+  whenToUse: string;
+  tip?: string;
+}
+
+export interface LessonSummaryTable {
+  title: string;
+  description?: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface LessonSummaryExample {
+  number: number;
+  title: string;
+  problem: string;
+  given?: string;
+  required?: string;
+  steps: string[];
+  finalAnswer: string;
+  ideaNote?: string;
+}
+
+export interface LessonSummaryQuestion {
+  number: number;
+  type: 'mcq' | 'short_answer' | 'true_false';
+  difficulty: 'easy' | 'medium' | 'hard';
+  question: string;
+  options?: string[];
+  correctAnswer: string;
+  explanation: string;
+}
+
+export interface LessonSummaryMistake {
+  mistake: string;
+  correction: string;
+}
+
+export interface LessonSummaryData {
+  id: string;
+  title: string;
+  subtitle: string;
+  subject: string;
+  grade: string;
+  term?: string;
+  language: LessonSummaryLanguage;
+  depth: LessonSummaryDepth;
+  teacherName: string;
+  estimatedReadMinutes: number;
+  executiveSummary: string;
+  prerequisites?: string[];
+  objectives: string[];
+  conceptPillars: Array<{ title: string; summary: string }>;
+  sections: LessonSummarySection[];
+  formulas: LessonSummaryFormula[];
+  comparisonTables: LessonSummaryTable[];
+  workedExamples: LessonSummaryExample[];
+  practiceQuestions: LessonSummaryQuestion[];
+  commonMistakes: LessonSummaryMistake[];
+  quickRecap: string[];
+  studyPlan: Array<{ step: string; detail: string }>;
+  themeId?: LessonPdfThemeId;
+  showLogo?: boolean;
+  logoChoice?: LessonLogoChoice;
+  logoPosition?: LessonLogoPosition;
+  customLogoDataUrl?: string;
+  coverImageDataUrl?: string;
+  coverImageMode?: LessonCoverImageMode;
+  sourceFileNames?: string[];
+  pageCount?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
