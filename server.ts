@@ -82,6 +82,27 @@ function getGeminiClient(customApiKey?: string) {
   });
 }
 
+// Module-scope audioAi client for Gemini 3.8 TTS (v1beta required)
+let audioAiInstance: GoogleGenAI | null = null;
+function getAudioGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured in the environment.");
+  }
+  if (!audioAiInstance) {
+    audioAiInstance = new GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
+  }
+  return audioAiInstance;
+}
+
 // High demand / transient error / quota check
 function isTransientModelError(err: any): boolean {
   if (!err) return false;
@@ -2686,6 +2707,118 @@ app.get(
       error: job.status === "error" ? job.error : undefined,
       statusCode: job.statusCode,
     });
+  }
+);
+
+// Generate spoken narration audio (WAV) for a single lesson video scene via gemini-3.8-flash-lite-tts
+const ALLOWED_TTS_VOICES = new Set(["Charon", "Puck", "Fenrir", "Kore", "Zephyr"]);
+app.post(
+  [
+    "/api/lesson-video/tts",
+    "/api/lesson-video/tts/",
+    "/Records/api/lesson-video/tts",
+    "/Records/api/lesson-video/tts/",
+  ],
+  async (req, res) => {
+    try {
+      const { text = "", language = "ar", voice = "Charon", style = "" } = req.body || {};
+      const cleanText = String(text || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 2200);
+
+      if (!cleanText) {
+        return res.status(400).json({
+          success: false,
+          error:
+            language === "en"
+              ? "Scene text is empty — nothing to narrate."
+              : "نص الشرح فارغ — لا يوجد نص لتحويله إلى صوت.",
+        });
+      }
+
+      const safeVoice = ALLOWED_TTS_VOICES.has(String(voice)) ? String(voice) : "Charon";
+      const isEnglish = language === "en";
+      const speechLang = isEnglish ? "en-US" : "ar-EG";
+      const speechStyle =
+        String(style || "").trim() ||
+        (isEnglish
+          ? "Warm, clear, engaging teacher explaining a lesson smoothly to students."
+          : "معلّم واضح وهادئ وودود يشرح الدرس للطلاب بنبرة تعليمية جذابة وبسيطة.");
+
+      const audioAi = getAudioGeminiClient();
+      let interaction: any = null;
+      let lastErr: any = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          interaction = await audioAi.interactions.create({
+            model: "gemini-3.8-flash-lite-tts",
+            input: [
+              {
+                type: "text",
+                text: cleanText,
+                annotations: [
+                  {
+                    type: "speech_metadata",
+                    style: speechStyle,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: "audio" },
+            generation_config: {
+              speech_config: [
+                {
+                  language: speechLang,
+                  voice: safeVoice,
+                },
+              ],
+            },
+            store: false,
+          });
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          if (isTransientModelError(err) && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1200 * Math.pow(2, attempt)));
+            continue;
+          }
+          break;
+        }
+      }
+
+      const audio = interaction?.output_audio;
+      if (!audio?.data) {
+        console.error("TTS generation returned no audio:", lastErr);
+        const msg = lastErr?.message || "No audio returned from speech model.";
+        const status =
+          lastErr?.status === 429 || String(msg).includes("429")
+            ? 429
+            : lastErr?.status === 403 || String(msg).includes("API_KEY")
+            ? 403
+            : 500;
+        return res.status(status).json({
+          success: false,
+          error: isEnglish
+            ? `Could not generate voice narration: ${msg}`
+            : `تعذر توليد صوت الشرح: ${msg}`,
+        });
+      }
+
+      return res.json({
+        success: true,
+        mimeType: audio.mime_type || "audio/wav",
+        data: audio.data,
+        voice: safeVoice,
+      });
+    } catch (err: any) {
+      console.error("TTS route error:", err);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "تعذر توليد صوت الشرح.",
+      });
+    }
   }
 );
 

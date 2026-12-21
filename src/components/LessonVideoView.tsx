@@ -41,6 +41,9 @@ import {
   X,
   RefreshCw,
   Image as ImageIcon,
+  Volume2,
+  VolumeX,
+  Music,
 } from 'lucide-react';
 
 import type {
@@ -95,6 +98,54 @@ interface UploadedFileItem {
 type StudioTab = 'create' | 'studio' | 'library';
 type DrawTool = 'pointer' | 'pen' | 'highlighter' | 'laser' | 'rect' | 'arrow';
 type SidePanelTab = 'scenes' | 'edit' | 'style';
+type ExportAudioMode = 'ai_voice' | 'custom_audio' | 'silent';
+type TtsVoiceId = 'Charon' | 'Puck' | 'Fenrir' | 'Kore' | 'Zephyr';
+
+const TTS_VOICE_OPTIONS: Array<{ value: TtsVoiceId; ar: string; en: string }> = [
+  { value: 'Charon', ar: 'صوت معلّم هادئ (افتراضي)', en: 'Calm Male Teacher' },
+  { value: 'Puck', ar: 'صوت معلّم حيوي', en: 'Energetic Male Teacher' },
+  { value: 'Fenrir', ar: 'صوت معلّم عميق وواضح', en: 'Deep Male Teacher' },
+  { value: 'Kore', ar: 'صوت معلّمة واضح', en: 'Clear Female Teacher' },
+  { value: 'Zephyr', ar: 'صوت معلّمة دافئ', en: 'Warm Female Teacher' },
+];
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const clean = base64.includes(',') ? base64.split(',')[1] : base64;
+  const binary = window.atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function buildSceneNarrationText(scene: LessonVideoScene, language: LessonSummaryLanguage): string {
+  const notes = String(scene.speakerNotes || '').replace(/\s+/g, ' ').trim();
+  if (notes.length >= 6) {
+    return notes.replace(/[•★✓]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  const parts: string[] = [];
+  if (scene.title?.trim()) parts.push(scene.title.trim());
+  if (scene.subtitle?.trim()) parts.push(scene.subtitle.trim());
+  if (scene.kind === 'comparison' && scene.comparison) {
+    if (scene.comparison.leftTitle) {
+      parts.push(`${scene.comparison.leftTitle}: ${(scene.comparison.leftItems || []).join('، ')}`);
+    }
+    if (scene.comparison.rightTitle) {
+      parts.push(`${scene.comparison.rightTitle}: ${(scene.comparison.rightItems || []).join('، ')}`);
+    }
+  } else if (Array.isArray(scene.bullets) && scene.bullets.length > 0) {
+    parts.push(scene.bullets.join('. '));
+  }
+  if (scene.answerText?.trim() && (scene.kind === 'quiz' || scene.kind === 'example')) {
+    parts.push(
+      language === 'en'
+        ? `The answer is: ${scene.answerText.trim()}`
+        : `والإجابة الصحيحة هي: ${scene.answerText.trim()}`
+    );
+  }
+  return parts.join('. ').replace(/[•★✓]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 const LOGO_PREFS_KEY = 'mmh_lesson_video_logo_prefs_v1';
 const MAX_LOGO_BYTES = 500 * 1024;
@@ -314,9 +365,18 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
   const [isRecordingPaused, setIsRecordingPaused] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
 
+  // Export audio options (AI Voice Narration / Custom Audio File / Silent)
+  const [exportAudioMode, setExportAudioMode] = useState<ExportAudioMode>('ai_voice');
+  const [ttsVoice, setTtsVoice] = useState<TtsVoiceId>('Charon');
+  const [customAudioName, setCustomAudioName] = useState('');
+  const [monitorExportAudio, setMonitorExportAudio] = useState(false);
+  const customAudioDataRef = useRef<ArrayBuffer | null>(null);
+  const ttsCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
+
   // One-click auto export state
   const [isAutoExporting, setIsAutoExporting] = useState(false);
   const [autoExportProgress, setAutoExportProgress] = useState(0);
+  const [autoExportStatusLabel, setAutoExportStatusLabel] = useState('');
   const [autoExportSceneLabel, setAutoExportSceneLabel] = useState('');
   const [autoExportTimeLabel, setAutoExportTimeLabel] = useState('');
   const autoExportCancelRef = useRef(false);
@@ -328,6 +388,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     ext: string;
     durationSec: number;
     fileName: string;
+    hasAudio: boolean;
   } | null>(null);
   const [videoMetaDurationSec, setVideoMetaDurationSec] = useState<number | null>(null);
 
@@ -1089,14 +1150,22 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
       tracks.push(...audioStream.getAudioTracks());
     }
     const combinedStream = new MediaStream(tracks);
-    const { mimeType, ext } = pickSupportedVideoMime(Boolean(audioStream));
+    const hasMicAudio = Boolean(audioStream && audioStream.getAudioTracks().length > 0);
+    const { mimeType, ext } = pickSupportedVideoMime(hasMicAudio);
 
     recordedChunksRef.current = [];
     recordingPausedAtRef.current = null;
     recordingPausedTotalMsRef.current = 0;
     const options: MediaRecorderOptions = mimeType
-      ? { mimeType, videoBitsPerSecond: 3_500_000 }
-      : { videoBitsPerSecond: 3_500_000 };
+      ? {
+          mimeType,
+          videoBitsPerSecond: 3_500_000,
+          ...(hasMicAudio ? { audioBitsPerSecond: 128_000 } : {}),
+        }
+      : {
+          videoBitsPerSecond: 3_500_000,
+          ...(hasMicAudio ? { audioBitsPerSecond: 128_000 } : {}),
+        };
 
     try {
       const recorder = new MediaRecorder(combinedStream, options);
@@ -1140,12 +1209,15 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
           ext,
           durationSec,
           fileName: `${safeName || 'lesson-video'}.${ext}`,
+          hasAudio: hasMicAudio,
         });
         setIsRecording(false);
         setIsRecordingPaused(false);
         onToast(
           'success',
-          tr('اكتمل تسجيل الفيديو! يمكنك مشاهدته وتحميله الآن.', 'Recording complete! Ready to download.')
+          hasMicAudio
+            ? tr('اكتمل تسجيل الفيديو بصوتك! جاهز للتحميل.', 'Recording with voice complete! Ready to download.')
+            : tr('اكتمل تسجيل الفيديو الصامت! جاهز للتحميل.', 'Silent recording complete! Ready to download.')
         );
       };
 
@@ -1194,7 +1266,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     }
   };
 
-  // One-Click Automatic Motion Video Export (full real-time wall-clock duration + patched WebM header)
+  // One-Click Automatic Motion Video Export (supports AI Voice Narration, Custom Audio, or Silent!)
   const handleAutoExportVideo = async () => {
     if (!project || project.scenes.length === 0) return;
     if (typeof MediaRecorder === 'undefined') {
@@ -1205,12 +1277,171 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
       return;
     }
 
+    if (exportAudioMode === 'custom_audio' && !customAudioDataRef.current) {
+      onToast(
+        'warning',
+        tr(
+          'يرجى رفع ملف صوتي أولاً (MP3 / WAV / M4A) أو اختيار وضع «بصوت الشرح» أو «صامت».',
+          'Please upload an audio file first or switch to AI Voice or Silent mode.'
+        )
+      );
+      return;
+    }
+
+    // Open AudioContext immediately inside the click gesture so Chromium keeps it running
+    let audioCtx: AudioContext | null = null;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+      }
+    } catch {
+      audioCtx = null;
+    }
+
+    if (exportAudioMode !== 'silent' && !audioCtx) {
+      onToast(
+        'error',
+        tr(
+          'متصفحك لا يدعم دمج الصوت مع الفيديو. استخدم Chrome أو Edge أو اختر الوضع الصامت.',
+          'Your browser cannot mux audio into video. Use Chrome/Edge or choose Silent mode.'
+        )
+      );
+      return;
+    }
+
     setIsPlaying(false);
     setIsAutoExporting(true);
     setAutoExportProgress(0);
+    setAutoExportStatusLabel(
+      exportAudioMode === 'ai_voice'
+        ? tr('جاري تجهيز صوت الشرح لكل مشهد...', 'Preparing voice narration for each scene...')
+        : exportAudioMode === 'custom_audio'
+        ? tr('جاري تجهيز الملف الصوتي المرفق...', 'Preparing uploaded audio track...')
+        : tr('جاري إنشاء وتجهيز الفيديو الصامت...', 'Rendering silent motion video...')
+    );
     setAutoExportSceneLabel('');
     setAutoExportTimeLabel('');
     autoExportCancelRef.current = false;
+
+    const cleanupAudio = () => {
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+    };
+
+    const scenes = project.scenes;
+    const apiPrefix = baseUrl.endsWith('/Records/') ? '/Records' : '';
+    const sceneAudioBuffers: Array<AudioBuffer | null> = [];
+    let customAudioBuffer: AudioBuffer | null = null;
+    let hasRealAudio = false;
+
+    // 1. Prepare audio buffers before recording starts
+    if (exportAudioMode === 'ai_voice' && audioCtx) {
+      for (let i = 0; i < scenes.length; i++) {
+        if (autoExportCancelRef.current) {
+          cleanupAudio();
+          setIsAutoExporting(false);
+          setAutoExportProgress(0);
+          setAutoExportStatusLabel('');
+          return;
+        }
+        const sc = scenes[i];
+        const narrationText = buildSceneNarrationText(sc, project.language || 'ar');
+        setAutoExportSceneLabel(
+          tr(`صوت المشهد ${i + 1} / ${scenes.length}`, `Voice scene ${i + 1} / ${scenes.length}`)
+        );
+        setAutoExportProgress(Math.round((i / scenes.length) * 28));
+
+        if (!narrationText) {
+          sceneAudioBuffers.push(null);
+          continue;
+        }
+
+        const cacheKey = `${ttsVoice}::${project.language || 'ar'}::${narrationText}`;
+        let wavBuffer = ttsCacheRef.current.get(cacheKey);
+        if (!wavBuffer) {
+          try {
+            const resp = await fetch(`${apiPrefix}/api/lesson-video/tts`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: narrationText,
+                language: project.language || 'ar',
+                voice: ttsVoice,
+              }),
+            });
+            const json = await resp.json().catch(() => ({}));
+            if (!resp.ok || !json?.success || !json?.data) {
+              throw new Error(
+                json?.error || tr('تعذر توليد صوت الشرح من الخادم.', 'Failed to generate narration.')
+              );
+            }
+            wavBuffer = base64ToArrayBuffer(json.data);
+            ttsCacheRef.current.set(cacheKey, wavBuffer);
+          } catch (err: any) {
+            cleanupAudio();
+            setIsAutoExporting(false);
+            setAutoExportProgress(0);
+            setAutoExportStatusLabel('');
+            setAutoExportSceneLabel('');
+            onToast(
+              'error',
+              err?.message ||
+                tr(
+                  'تعذر توليد صوت الشرح. يمكنك المحاولة مرة أخرى أو اختيار الوضع الصامت.',
+                  'Voice narration failed. Try again or switch to Silent mode.'
+                )
+            );
+            return;
+          }
+        }
+
+        try {
+          const decoded = await audioCtx.decodeAudioData(wavBuffer.slice(0));
+          sceneAudioBuffers.push(decoded);
+          hasRealAudio = true;
+        } catch (decodeErr: any) {
+          cleanupAudio();
+          setIsAutoExporting(false);
+          setAutoExportProgress(0);
+          setAutoExportStatusLabel('');
+          onToast(
+            'error',
+            tr('تعذر فك ترميز ملف الصوت المُولّد للمشهد.', 'Could not decode generated narration audio.')
+          );
+          return;
+        }
+      }
+    } else if (exportAudioMode === 'custom_audio' && audioCtx && customAudioDataRef.current) {
+      try {
+        customAudioBuffer = await audioCtx.decodeAudioData(customAudioDataRef.current.slice(0));
+        hasRealAudio = true;
+      } catch {
+        cleanupAudio();
+        setIsAutoExporting(false);
+        setAutoExportProgress(0);
+        setAutoExportStatusLabel('');
+        onToast(
+          'error',
+          tr(
+            'تعذر قراءة الملف الصوتي المرفوع. جرّب صيغة MP3 أو WAV.',
+            'Could not decode the uploaded audio file. Try MP3 or WAV.'
+          )
+        );
+        return;
+      }
+    }
+
+    setAutoExportStatusLabel(
+      hasRealAudio
+        ? tr('جاري تصوير الفيديو ودمج الصوت الكامل...', 'Rendering video with synchronized audio...')
+        : tr('جاري إنشاء وتجهيز الفيديو الصامت...', 'Rendering silent motion video...')
+    );
 
     await ensureVideoFontsLoaded().catch(() => {});
 
@@ -1232,7 +1463,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     );
 
     const dims = getCanvasDimensions(project.aspectRatio);
-    // Attach the export canvas to the DOM off-screen so Chromium never throttles captureStream
+    // Attach the export canvas to the DOM inside viewport bounds so Chromium never throttles captureStream
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = dims.width;
     exportCanvas.height = dims.height;
@@ -1249,46 +1480,121 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     const ctx = exportCanvas.getContext('2d');
     if (!ctx) {
       exportCanvas.remove();
+      cleanupAudio();
       setIsAutoExporting(false);
       return;
     }
 
-    // Create silent audio track to guarantee smooth muxed timeline & accurate durations across players
-    let audioCtx: AudioContext | null = null;
+    // Compute exact scene durations synced to audio when present
+    let sceneDurationsMs: number[] = [];
+    if (exportAudioMode === 'ai_voice' && hasRealAudio) {
+      sceneDurationsMs = scenes.map((s, idx) => {
+        const buf = sceneAudioBuffers[idx];
+        if (buf && buf.duration > 0) {
+          // Leave a gentle ~0.85s breathing pause after each spoken scene
+          return Math.round(Math.max(4.5, buf.duration + 0.85) * 1000);
+        }
+        return Math.max(5, s.durationSec || 7) * 1000;
+      });
+    } else if (exportAudioMode === 'custom_audio' && customAudioBuffer) {
+      const baseDurs = scenes.map((s) => Math.max(5, s.durationSec || 8) * 1000);
+      const baseSum = baseDurs.reduce((a, b) => a + b, 0);
+      const audioMs = Math.max(3000, Math.round((customAudioBuffer.duration + 0.5) * 1000));
+      const scale = audioMs / Math.max(1, baseSum);
+      sceneDurationsMs = baseDurs.map((d) => Math.max(2500, Math.round(d * scale)));
+    } else {
+      sceneDurationsMs = scenes.map((s) => Math.max(5, s.durationSec || 8) * 1000);
+    }
+
+    const cumulativeStartMs: number[] = [];
+    let totalMs = 0;
+    for (const d of sceneDurationsMs) {
+      cumulativeStartMs.push(totalMs);
+      totalMs += d;
+    }
+
+    // Set up Web Audio destination stream (silent carrier oscillator keeps timestamps smooth across pauses)
     let silentOsc: OscillatorNode | null = null;
-    let silentStream: MediaStream | null = null;
+    let audioDest: MediaStreamAudioDestinationNode | null = null;
+    const scheduledSources: AudioBufferSourceNode[] = [];
     const canvasStream = exportCanvas.captureStream(30);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (AudioCtx) {
-        audioCtx = new AudioCtx();
+    if (audioCtx) {
+      try {
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => {});
         }
+        audioDest = audioCtx.createMediaStreamDestination();
+        const masterGain = audioCtx.createGain();
+        masterGain.gain.value = 1;
+        masterGain.connect(audioDest);
+
+        // Optional local monitor so the teacher can hear the narration while exporting
+        if (hasRealAudio && monitorExportAudio) {
+          masterGain.connect(audioCtx.destination);
+        }
+
+        // Completely silent carrier keeps the audio timeline continuous between scenes
         const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        gain.gain.value = 0; // completely silent
-        const dest = audioCtx.createMediaStreamDestination();
-        osc.connect(gain);
-        gain.connect(dest);
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0;
+        osc.connect(silentGain);
+        silentGain.connect(masterGain);
         osc.start();
         silentOsc = osc;
-        silentStream = dest.stream;
-        const audioTrack = dest.stream.getAudioTracks()[0];
-        if (audioTrack) tracks.push(audioTrack);
+
+        const audioTrack = audioDest.stream.getAudioTracks()[0];
+        if (audioTrack) {
+          tracks.push(audioTrack);
+        }
+
+        const audioStartAt = audioCtx.currentTime + 0.08;
+        if (exportAudioMode === 'ai_voice') {
+          sceneAudioBuffers.forEach((buf, idx) => {
+            if (!buf || !audioCtx) return;
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(masterGain);
+            src.start(audioStartAt + cumulativeStartMs[idx] / 1000);
+            scheduledSources.push(src);
+          });
+        } else if (exportAudioMode === 'custom_audio' && customAudioBuffer) {
+          const src = audioCtx.createBufferSource();
+          src.buffer = customAudioBuffer;
+          src.connect(masterGain);
+          src.start(audioStartAt);
+          scheduledSources.push(src);
+        }
+      } catch (audioSetupErr) {
+        console.error('Web Audio setup failed during export:', audioSetupErr);
+        if (hasRealAudio) {
+          exportCanvas.remove();
+          canvasStream.getTracks().forEach((t) => t.stop());
+          cleanupAudio();
+          setIsAutoExporting(false);
+          onToast('error', tr('تعذر تهيئة مسار الصوت أثناء التصدير.', 'Could not initialize audio track.'));
+          return;
+        }
       }
-    } catch {
-      // proceed with video-only stream if Web Audio is unavailable
     }
 
     const combinedStream = new MediaStream(tracks);
-    const { mimeType, ext } = pickSupportedVideoMime(Boolean(silentStream));
+    const hasAudioTrackInStream = combinedStream.getAudioTracks().length > 0;
+    const { mimeType, ext } = pickSupportedVideoMime(hasAudioTrackInStream);
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(
       combinedStream,
-      mimeType ? { mimeType, videoBitsPerSecond: 3_500_000 } : { videoBitsPerSecond: 3_500_000 }
+      mimeType
+        ? {
+            mimeType,
+            videoBitsPerSecond: 3_500_000,
+            ...(hasAudioTrackInStream ? { audioBitsPerSecond: 128_000 } : {}),
+          }
+        : {
+            videoBitsPerSecond: 3_500_000,
+            ...(hasAudioTrackInStream ? { audioBitsPerSecond: 128_000 } : {}),
+          }
     );
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -1297,15 +1603,6 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     const donePromise = new Promise<Blob>((resolve) => {
       recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
     });
-
-    const scenes = project.scenes;
-    const sceneDurationsMs = scenes.map((s) => Math.max(5, s.durationSec || 8) * 1000);
-    const cumulativeStartMs: number[] = [];
-    let totalMs = 0;
-    for (const d of sceneDurationsMs) {
-      cumulativeStartMs.push(totalMs);
-      totalMs += d;
-    }
 
     const drawAtElapsed = (elapsedMs: number) => {
       const clamped = Math.max(0, Math.min(totalMs, elapsedMs));
@@ -1364,6 +1661,8 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     recorder.start(500);
     const exportStartPerf = performance.now();
     let lastUiUpdatePerf = 0;
+    const progressBase = exportAudioMode === 'ai_voice' ? 28 : 0;
+    const progressSpan = 100 - progressBase;
 
     // Drive frames strictly by real wall-clock time until the full totalMs has elapsed
     await new Promise<void>((resolve) => {
@@ -1391,7 +1690,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         const now = performance.now();
         if (now - lastUiUpdatePerf >= 180 || elapsed >= totalMs) {
           lastUiUpdatePerf = now;
-          const pct = Math.min(99, Math.round((elapsed / Math.max(1, totalMs)) * 100));
+          const pct = Math.min(
+            99,
+            Math.round(progressBase + (elapsed / Math.max(1, totalMs)) * progressSpan)
+          );
           setAutoExportProgress(pct);
           setAutoExportSceneLabel(
             tr(`المشهد ${sIdx + 1} / ${scenes.length}`, `Scene ${sIdx + 1} / ${scenes.length}`)
@@ -1409,7 +1711,6 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         }
         rafId = window.requestAnimationFrame(tick);
         if (timerId !== null) window.clearTimeout(timerId);
-        // Fallback tick in case tab throttling pauses rAF temporarily
         timerId = window.setTimeout(tick, 45);
       };
 
@@ -1430,22 +1731,28 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     }
     const rawBlob = await donePromise;
 
-    // Clean up streams, AudioContext, and hidden DOM canvas
+    // Clean up scheduled audio nodes, streams, AudioContext, and hidden DOM canvas
+    scheduledSources.forEach((s) => {
+      try {
+        s.stop();
+      } catch {
+        // ignore
+      }
+    });
     canvasStream.getTracks().forEach((t) => t.stop());
-    if (silentStream) stopStream(silentStream);
+    if (audioDest?.stream) stopStream(audioDest.stream);
     try {
       silentOsc?.stop();
     } catch {
       // ignore
     }
-    if (audioCtx) {
-      audioCtx.close().catch(() => {});
-    }
+    cleanupAudio();
     exportCanvas.remove();
 
     if (autoExportCancelRef.current) {
       setIsAutoExporting(false);
       setAutoExportProgress(0);
+      setAutoExportStatusLabel('');
       setAutoExportSceneLabel('');
       setAutoExportTimeLabel('');
       return;
@@ -1465,14 +1772,18 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
       blob: finalBlob,
       ext,
       durationSec: Math.max(1, Math.round(actualElapsedMs / 1000)),
-      fileName: `${safeName || 'lesson-motion-video'}.${ext}`,
+      fileName: `${safeName || 'lesson-motion-video'}${hasRealAudio ? '' : '-silent'}.${ext}`,
+      hasAudio: hasRealAudio,
     });
     setIsAutoExporting(false);
+    setAutoExportStatusLabel('');
     setAutoExportSceneLabel('');
     setAutoExportTimeLabel('');
     onToast(
       'success',
-      tr('تم إنشاء فيديو الحركة الكامل بنجاح! اضغط تحميل لحفظه.', 'Full motion video ready! Click download to save.')
+      hasRealAudio
+        ? tr('تم إنشاء الفيديو كاملًا مع الصوت! اضغط تحميل لحفظه.', 'Full video with audio ready! Click download to save.')
+        : tr('تم إنشاء الفيديو الصامت بنجاح! اضغط تحميل لحفظه.', 'Silent video ready! Click download to save.')
     );
   };
 
@@ -2062,7 +2373,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex flex-col items-center justify-center gap-4 p-6 z-20">
                   <Loader2 className="w-10 h-10 text-sky-400 animate-spin" />
                   <div className="text-base font-black text-white text-center">
-                    {tr('جاري إنشاء وتجهيز ملف الفيديو المتحرك...', 'Rendering motion video...')}
+                    {autoExportStatusLabel || tr('جاري إنشاء وتجهيز ملف الفيديو المتحرك...', 'Rendering motion video...')}
                   </div>
                   <div className="w-full max-w-sm bg-slate-800 rounded-full h-3 overflow-hidden">
                     <div
@@ -2249,7 +2560,148 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 </div>
               </div>
 
-              {/* Row 3: Primary Recording & Video Download Actions */}
+              {/* Row 3: Export Audio Mode Selector (With AI Voice / Custom Audio / Silent) */}
+              {!isRecording && (
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      {exportAudioMode === 'silent' ? (
+                        <VolumeX className="w-4 h-4 text-slate-400" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-emerald-500" />
+                      )}
+                      <span>{tr('الصوت عند التصدير التلقائي', 'Auto Export Audio')}</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        disabled={isAutoExporting}
+                        onClick={() => setExportAudioMode('ai_voice')}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          exportAudioMode === 'ai_voice'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>{tr('بصوت الشرح (ذكاء اصطناعي)', 'AI Voice')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isAutoExporting}
+                        onClick={() => setExportAudioMode('custom_audio')}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          exportAudioMode === 'custom_audio'
+                            ? 'bg-sky-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>{tr('ملف صوتي جاهز', 'Upload Audio')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isAutoExporting}
+                        onClick={() => setExportAudioMode('silent')}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          exportAudioMode === 'silent'
+                            ? 'bg-slate-700 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <VolumeX className="w-3.5 h-3.5" />
+                        <span>{tr('صامت بدون صوت', 'Silent')}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {exportAudioMode === 'ai_voice' && (
+                    <div className="flex flex-wrap items-center gap-2.5 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/60 rounded-xl px-3 py-2">
+                      <select
+                        value={ttsVoice}
+                        disabled={isAutoExporting}
+                        onChange={(e) => setTtsVoice(e.target.value as TtsVoiceId)}
+                        className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-900 dark:text-white"
+                      >
+                        {TTS_VOICE_OPTIONS.map((v) => (
+                          <option key={v.value} value={v.value}>
+                            {isAr ? v.ar : v.en}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={monitorExportAudio}
+                          onChange={(e) => setMonitorExportAudio(e.target.checked)}
+                          className="rounded border-emerald-400 accent-emerald-600"
+                        />
+                        <span>{tr('سماع الصوت أثناء التصدير', 'Listen while exporting')}</span>
+                      </label>
+                      <span className="text-[11px] text-emerald-700/90 dark:text-emerald-400/90">
+                        {tr('يتم توليد الصوت تلقائياً من نص الشرح ومزامنة مدة كل مشهد معه.', 'Narrates speaker notes & syncs scene timing automatically.')}
+                      </span>
+                    </div>
+                  )}
+
+                  {exportAudioMode === 'custom_audio' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-900/60 rounded-xl px-3 py-2">
+                      <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-dashed border-sky-400 text-xs font-bold text-sky-700 dark:text-sky-300 cursor-pointer hover:bg-sky-50">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {customAudioName
+                            ? customAudioName
+                            : tr('اختر ملف صوتي (MP3 / WAV / M4A)', 'Choose audio file (MP3 / WAV / M4A)')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            try {
+                              const buf = await f.arrayBuffer();
+                              customAudioDataRef.current = buf;
+                              setCustomAudioName(f.name);
+                              onToast('success', tr(`تم إرفاق الصوت: ${f.name}`, `Audio attached: ${f.name}`));
+                            } catch {
+                              onToast('error', tr('تعذر قراءة الملف الصوتي.', 'Could not read audio file.'));
+                            }
+                          }}
+                        />
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-sky-800 dark:text-sky-300 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={monitorExportAudio}
+                            onChange={(e) => setMonitorExportAudio(e.target.checked)}
+                            className="rounded border-sky-400 accent-sky-600"
+                          />
+                          <span>{tr('تشغيل أثناء الدمج', 'Preview audio')}</span>
+                        </label>
+                        {customAudioName && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              customAudioDataRef.current = null;
+                              setCustomAudioName('');
+                            }}
+                            className="p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg cursor-pointer"
+                            title={tr('إزالة الملف الصوتي', 'Remove audio file')}
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Row 4: Primary Recording & Video Download Actions */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
                 {!isRecording ? (
                   <>
@@ -2266,10 +2718,24 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                       type="button"
                       disabled={isAutoExporting || countdown !== null}
                       onClick={handleAutoExportVideo}
-                      className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                      className={`flex-1 min-w-[220px] py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                        exportAudioMode === 'silent'
+                          ? 'bg-slate-700 hover:bg-slate-800'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
                     >
-                      <Download className="w-4 h-4" />
-                      <span>{tr('تحميل فيديو الحركة تلقائياً', 'Auto Export & Download')}</span>
+                      {exportAudioMode === 'silent' ? (
+                        <VolumeX className="w-4 h-4" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                      <span>
+                        {exportAudioMode === 'ai_voice'
+                          ? tr('تصدير تلقائي بصوت الشرح', 'Export With AI Voice')
+                          : exportAudioMode === 'custom_audio'
+                          ? tr('تصدير مع الملف الصوتي', 'Export With Uploaded Audio')
+                          : tr('تصدير فيديو صامت بدون صوت', 'Export Silent Video')}
+                      </span>
                     </button>
                   </>
                 ) : (
@@ -2948,10 +3414,26 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                   <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
                     {tr('فيديو الشرح جاهز للتحميل', 'Your Video Is Ready to Download')}
                   </h3>
-                  <div className="text-xs text-slate-500 tabular-nums">
-                    {exportedVideo.fileName} ·{' '}
-                    {formatDurationMMSS(videoMetaDurationSec ?? exportedVideo.durationSec)} ·{' '}
-                    {formatBytes(exportedVideo.blob.size)}
+                  <div className="text-xs text-slate-500 tabular-nums flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {exportedVideo.fileName} ·{' '}
+                      {formatDurationMMSS(videoMetaDurationSec ?? exportedVideo.durationSec)} ·{' '}
+                      {formatBytes(exportedVideo.blob.size)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold">
+                      ·{' '}
+                      {exportedVideo.hasAudio ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                          <Volume2 className="w-3.5 h-3.5" />
+                          {tr('مع صوت', 'With Audio')}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-slate-500">
+                          <VolumeX className="w-3.5 h-3.5" />
+                          {tr('صامت', 'Silent')}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -2968,6 +3450,8 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
               <video
                 src={exportedVideo.url}
                 controls
+                playsInline
+                muted={false}
                 preload="metadata"
                 onLoadedMetadata={(e) => {
                   const d = (e.currentTarget as HTMLVideoElement).duration;
