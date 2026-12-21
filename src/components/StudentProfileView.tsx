@@ -877,7 +877,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             {/* Modal / Bottom Sheet for selecting exam (متجاوب تماماً مع شاشات الهواتف واللابتوب) */}
             {isExamDropdownOpen && (
               <div 
-                className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
+                className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-xs overflow-hidden animate-in fade-in duration-150"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) setIsExamDropdownOpen(false);
                 }}
@@ -885,7 +885,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                 <div 
                   id="exam-select-dropdown-menu"
                   dir={dir}
-                  className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[85vh] sm:max-h-[80vh] text-start animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+                  className="w-full sm:max-w-lg bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[80dvh] text-start animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
                 >
                   {/* Mobile Grab Handle */}
                   <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto my-2.5 sm:hidden shrink-0" />

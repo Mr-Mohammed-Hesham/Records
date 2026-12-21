@@ -418,10 +418,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       {/* Fullscreen Image Preview Lightbox */}
       {activePreviewImage && (
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md overflow-hidden"
           onClick={() => setActivePreviewImage(null)}
         >
-          <div className="relative max-w-4xl max-h-[90vh] bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden p-2">
+          <div className="relative max-w-4xl max-h-[92dvh] w-full flex items-center justify-center bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden p-2">
             <button
               onClick={() => setActivePreviewImage(null)}
               className="absolute top-4 right-4 z-10 p-2 bg-black/70 hover:bg-black text-white rounded-full transition"
@@ -443,12 +443,12 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       {/* Delete/Clear Confirmation Modal */}
       {pendingDeleteAction && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs overflow-hidden"
           onClick={() => setPendingDeleteAction(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 text-right"
+            className="w-full max-w-sm max-h-[92dvh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 text-right"
             dir="rtl"
           >
             <h4 className="text-sm font-black text-white">

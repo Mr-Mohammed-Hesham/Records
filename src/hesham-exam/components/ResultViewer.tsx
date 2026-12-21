@@ -423,7 +423,7 @@ export const ResultViewer: React.FC<ResultViewerProps> = ({
           <div className="flex justify-center bg-slate-950 min-h-[560px] rounded-xl overflow-hidden border border-slate-800 p-2">
             <div 
               className={`transition-all duration-300 bg-white rounded-xl overflow-hidden shadow-2xl ${
-                previewDevice === "desktop" ? "w-full" : previewDevice === "tablet" ? "w-[768px]" : "w-[380px]"
+                previewDevice === "desktop" ? "w-full" : previewDevice === "tablet" ? "w-full max-w-[768px]" : "w-full max-w-[380px]"
               }`}
             >
               <iframe

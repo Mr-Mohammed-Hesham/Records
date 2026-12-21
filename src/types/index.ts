@@ -565,7 +565,11 @@ export interface LessonVideoProject {
   showLogo?: boolean;
   logoChoice?: LessonLogoChoice;
   logoPosition?: LessonLogoPosition;
+  logoSize?: 'sm' | 'md' | 'lg';
+  logoBgPlate?: boolean;
   customLogoDataUrl?: string;
+  placeName?: string;
+  showSubtitles?: boolean;
   sourceFileNames?: string[];
   scenes: LessonVideoScene[];
   createdAt: string;

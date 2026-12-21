@@ -846,7 +846,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
               e.target.value = '';
             }}
           />
-          {logoChoice === 'custom' && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => logoFileInputRef.current?.click()}
@@ -854,7 +854,19 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
             >
               {customLogoDataUrl ? tr('تغيير الشعار المرفوع', 'Change Logo') : tr('رفع صورة شعار', 'Upload Logo')}
             </button>
-          )}
+            {customLogoDataUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  applyLogoUpdate({ logoChoice: 'none', customLogoDataUrl: '' });
+                  onNotify?.(tr('تم حذف الشعار المخصص.', 'Custom logo deleted.'), 'info');
+                }}
+                className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+              >
+                {tr('حذف الشعار', 'Delete Logo')}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className={compact ? 'flex flex-wrap items-center gap-1.5' : 'grid grid-cols-2 gap-2'}>
@@ -904,7 +916,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
             <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 me-1">
               {tr('موضع الشعار:', 'Position:')}
             </span>
-            <div className="inline-flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl gap-0.5">
+            <div className="inline-flex flex-wrap bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl gap-0.5 max-w-full">
               {positionOptions.map((pos) => {
                 const selected = logoPosition === pos.id;
                 return (

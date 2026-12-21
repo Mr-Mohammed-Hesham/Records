@@ -373,11 +373,14 @@ function drawLogoMark(
   isRtl: boolean,
   logoImage: HTMLImageElement | null,
   logoPosition: LessonLogoPosition = 'auto',
+  logoSize: 'sm' | 'md' | 'lg' = 'md',
+  logoBgPlate = true,
   theme: VideoThemePalette
 ) {
   if (!logoImage || !logoImage.complete || logoImage.naturalWidth === 0) return;
-  const maxH = isPortrait ? 52 : 48;
-  const maxW = isPortrait ? 132 : 128;
+  const sizeScale = logoSize === 'sm' ? 0.8 : logoSize === 'lg' ? 1.32 : 1.0;
+  const maxH = (isPortrait ? 52 : 48) * sizeScale;
+  const maxW = (isPortrait ? 132 : 128) * sizeScale;
   const ratio = logoImage.naturalWidth / Math.max(1, logoImage.naturalHeight);
   let drawH = maxH;
   let drawW = drawH * ratio;
@@ -386,8 +389,8 @@ function drawLogoMark(
     drawH = drawW / ratio;
   }
 
-  const padX = isPortrait ? 40 : 52;
-  const topY = isPortrait ? 34 : 28;
+  const padX = isPortrait ? 38 : 50;
+  const topY = isPortrait ? 30 : 24;
   let x = padX;
   if (logoPosition === 'center') {
     x = (w - drawW) / 2;
@@ -401,9 +404,11 @@ function drawLogoMark(
   }
 
   ctx.save();
-  roundRectPath(ctx, x - 8, topY - 6, drawW + 16, drawH + 12, 12);
-  ctx.fillStyle = theme.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.92)';
-  ctx.fill();
+  if (logoBgPlate) {
+    roundRectPath(ctx, x - 8, topY - 6, drawW + 16, drawH + 12, 12);
+    ctx.fillStyle = theme.isLight ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.94)';
+    ctx.fill();
+  }
   ctx.drawImage(logoImage, x, topY, drawW, drawH);
   ctx.restore();
 }
@@ -431,6 +436,8 @@ function drawTopChrome(
       isRtl,
       state.logoImage,
       project.logoPosition || 'auto',
+      project.logoSize || 'md',
+      project.logoBgPlate !== false,
       theme
     );
   }
@@ -447,9 +454,9 @@ function drawTopChrome(
     const align: CanvasTextAlign = isRtl ? 'right' : 'left';
     ctx.textAlign = align;
     ctx.direction = isRtl ? 'rtl' : 'ltr';
-    if (project.logoPosition === 'center' && state.logoImage) {
+    if (project.logoPosition === 'center' && project.showLogo !== false && project.logoChoice !== 'none' && state.logoImage) {
       // Shift below center logo if needed
-      ctx.fillText(metaText, anchorX, topY + 52);
+      ctx.fillText(metaText, anchorX, topY + (project.logoSize === 'lg' ? 68 : 52));
     } else {
       ctx.fillText(metaText, anchorX, topY + 12);
     }
@@ -472,10 +479,11 @@ function drawTopChrome(
   ctx.fillStyle = theme.textMuted;
   ctx.textBaseline = 'middle';
 
+  const footerParts = [project.teacherName || 'مستر محمد هشام', project.placeName?.trim()].filter(Boolean);
   ctx.textAlign = isRtl ? 'right' : 'left';
   ctx.direction = isRtl ? 'rtl' : 'ltr';
   ctx.fillText(
-    `${project.teacherName || 'مستر محمد هشام'}`,
+    footerParts.join('  ·  '),
     isRtl ? w - padX : padX,
     footerY
   );
@@ -487,6 +495,57 @@ function drawTopChrome(
     isRtl ? padX : w - padX,
     footerY
   );
+  ctx.restore();
+}
+
+function drawSubtitleBar(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scene: LessonVideoScene,
+  theme: VideoThemePalette,
+  isRtl: boolean,
+  isPortrait: boolean,
+  hasWebcam: boolean
+) {
+  const raw = String(scene.speakerNotes || '').replace(/[•★✓]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!raw) return;
+
+  ctx.save();
+  const fontSize = isPortrait ? 20 : 19;
+  ctx.font = `700 ${fontSize}px Cairo, sans-serif`;
+  const sideMargin = isPortrait ? 34 : hasWebcam ? 225 : 96;
+  const maxBarW = Math.max(240, w - sideMargin * 2);
+  const lines = wrapTextLines(ctx, raw, maxBarW - 40, 2);
+  if (lines.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const lineH = fontSize + 9;
+  const barH = lines.length * lineH + 18;
+  const barW = Math.min(
+    maxBarW,
+    Math.max(...lines.map((l) => ctx.measureText(l).width)) + 44
+  );
+  const barX = (w - barW) / 2;
+  const barY = h - (isPortrait ? 58 : 50) - barH;
+
+  roundRectPath(ctx, barX, barY, barW, barH, 14);
+  ctx.fillStyle = theme.isLight ? 'rgba(15,23,42,0.82)' : 'rgba(2,6,23,0.78)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = isRtl ? 'rtl' : 'ltr';
+  const startY = barY + barH / 2 - ((lines.length - 1) * lineH) / 2;
+  lines.forEach((line, i) => {
+    ctx.fillText(line, w / 2, startY + i * lineH);
+  });
   ctx.restore();
 }
 
@@ -788,8 +847,20 @@ export function renderLessonVideoFrame(
     ctx.font = `600 ${isPortrait ? 19 : 16}px Cairo, sans-serif`;
     ctx.fillStyle = theme.textMuted;
     const countLabel = isRtl
-      ? `${state.totalScenes} مشاهد متحركة${project.term ? '  ·  ' + project.term : ''}`
-      : `${state.totalScenes} animated scenes${project.term ? '  ·  ' + project.term : ''}`;
+      ? [
+          project.placeName?.trim(),
+          `${state.totalScenes} مشاهد متحركة`,
+          project.term,
+        ]
+          .filter(Boolean)
+          .join('  ·  ')
+      : [
+          project.placeName?.trim(),
+          `${state.totalScenes} animated scenes`,
+          project.term,
+        ]
+          .filter(Boolean)
+          .join('  ·  ');
     ctx.fillText(countLabel, centerX, cardY + cardH * 0.72);
   } else {
     // STANDARD MOTION CONTENT SLIDES
@@ -1143,6 +1214,11 @@ export function renderLessonVideoFrame(
 
   // Persistent chrome (logo, footer, progress bar)
   drawTopChrome(ctx, w, h, state, theme, isRtl, isPortrait);
+
+  // Optional bottom caption/subtitle bar (syncs with scene speakerNotes)
+  if (project.showSubtitles && scene.kind !== 'title') {
+    drawSubtitleBar(ctx, w, h, scene, theme, isRtl, isPortrait, Boolean(state.webcamVideo));
+  }
 
   // Webcam PiP bubble (drawn under annotations so teacher can even point around it cleanly)
   if (state.webcamVideo) {

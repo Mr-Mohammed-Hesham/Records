@@ -44,6 +44,10 @@ import {
   Volume2,
   VolumeX,
   Music,
+  Eye,
+  EyeOff,
+  Subtitles,
+  Building2,
 } from 'lucide-react';
 
 import type {
@@ -259,19 +263,28 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-async function compressImageIfNeeded(dataUrl: string, mimeType: string): Promise<{ dataUrl: string; mimeType: string }> {
+async function compressImageIfNeeded(
+  dataUrl: string,
+  mimeType: string,
+  options?: { preserveAlpha?: boolean; maxDim?: number }
+): Promise<{ dataUrl: string; mimeType: string }> {
   if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
     return { dataUrl, mimeType };
   }
+  const preserveAlpha = Boolean(options?.preserveAlpha);
+  const keepPngOrWebp = preserveAlpha && (mimeType === 'image/png' || mimeType === 'image/webp');
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1400;
+      const maxDim = options?.maxDim ?? 1400;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = maxDim / Math.max(width, height);
         width = Math.round(width * scale);
         height = Math.round(height * scale);
+      } else if (keepPngOrWebp) {
+        // Keep original transparent logo bytes untouched if already compact
+        return resolve({ dataUrl, mimeType });
       }
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -279,8 +292,14 @@ async function compressImageIfNeeded(dataUrl: string, mimeType: string): Promise
       const ctx = canvas.getContext('2d');
       if (!ctx) return resolve({ dataUrl, mimeType });
       ctx.drawImage(img, 0, 0, width, height);
-      const out = canvas.toDataURL('image/jpeg', 0.82);
-      resolve({ dataUrl: out, mimeType: 'image/jpeg' });
+      if (keepPngOrWebp) {
+        const outMime = mimeType === 'image/webp' ? 'image/webp' : 'image/png';
+        const out = canvas.toDataURL(outMime);
+        resolve({ dataUrl: out, mimeType: outMime });
+      } else {
+        const out = canvas.toDataURL('image/jpeg', 0.82);
+        resolve({ dataUrl: out, mimeType: 'image/jpeg' });
+      }
     };
     img.onerror = () => resolve({ dataUrl, mimeType });
     img.src = dataUrl;
@@ -335,9 +354,13 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
   const [genError, setGenError] = useState<string | null>(null);
   const isMountedRef = useRef(true);
 
-  // Logo preferences
+  // Logo & branding preferences
   const [logoChoice, setLogoChoice] = useState<LessonLogoChoice>('institute');
   const [logoPosition, setLogoPosition] = useState<LessonLogoPosition>('auto');
+  const [logoSize, setLogoSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [logoBgPlate, setLogoBgPlate] = useState<boolean>(true);
+  const [placeName, setPlaceName] = useState<string>('');
+  const [showSubtitles, setShowSubtitles] = useState<boolean>(false);
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | undefined>(undefined);
 
   // Active video project
@@ -406,6 +429,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
   const recordingPausedAtRef = useRef<number | null>(null);
   const recordingPausedTotalMsRef = useRef<number>(0);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
+  const logoQuickFileInputRef = useRef<HTMLInputElement | null>(null);
   const visualImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const sceneEnteredAtRef = useRef<number>(performance.now());
   const globalStartRef = useRef<number>(performance.now());
@@ -439,6 +463,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         const parsed = JSON.parse(raw);
         if (parsed.logoChoice) setLogoChoice(parsed.logoChoice);
         if (parsed.logoPosition) setLogoPosition(parsed.logoPosition);
+        if (parsed.logoSize) setLogoSize(parsed.logoSize);
+        if (typeof parsed.logoBgPlate === 'boolean') setLogoBgPlate(parsed.logoBgPlate);
+        if (typeof parsed.placeName === 'string') setPlaceName(parsed.placeName);
+        if (typeof parsed.showSubtitles === 'boolean') setShowSubtitles(parsed.showSubtitles);
         if (parsed.customLogoDataUrl) setCustomLogoDataUrl(parsed.customLogoDataUrl);
       }
     } catch {
@@ -447,17 +475,25 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     ensureVideoFontsLoaded().catch(() => {});
   }, []);
 
-  // Persist logo prefs
+  // Persist logo & branding prefs
   useEffect(() => {
     try {
       localStorage.setItem(
         LOGO_PREFS_KEY,
-        JSON.stringify({ logoChoice, logoPosition, customLogoDataUrl })
+        JSON.stringify({
+          logoChoice,
+          logoPosition,
+          logoSize,
+          logoBgPlate,
+          placeName,
+          showSubtitles,
+          customLogoDataUrl,
+        })
       );
     } catch {
       // ignore
     }
-  }, [logoChoice, logoPosition, customLogoDataUrl]);
+  }, [logoChoice, logoPosition, logoSize, logoBgPlate, placeName, showSubtitles, customLogoDataUrl]);
 
   // Mount/unmount cleanup
   useEffect(() => {
@@ -799,7 +835,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     }
   };
 
-  // Custom logo upload
+  // Custom logo upload (preserves PNG/WebP/SVG transparency)
   const handleLogoUpload = async (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
@@ -812,7 +848,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     }
     try {
       const url = await readFileAsDataUrl(file);
-      const comp = await compressImageIfNeeded(url, file.type);
+      const comp = await compressImageIfNeeded(url, file.type, {
+        preserveAlpha: true,
+        maxDim: 900,
+      });
       setCustomLogoDataUrl(comp.dataUrl);
       setLogoChoice('custom');
       if (project) {
@@ -823,9 +862,101 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
           customLogoDataUrl: comp.dataUrl,
         });
       }
+      onToast('success', tr('تمت إضافة شعار المكان بنجاح.', 'Place logo added successfully.'));
     } catch {
       onToast('error', tr('تعذر تحميل صورة الشعار.', 'Failed to load logo image.'));
     }
+  };
+
+  // Toggle logo on/off cleanly before exporting
+  const handleToggleShowLogo = (enable: boolean) => {
+    if (!project) return;
+    if (!enable) {
+      setLogoChoice('none');
+      logoImgRef.current = null;
+      setProject({ ...project, showLogo: false, logoChoice: 'none' });
+      onToast('info', tr('تمت إزالة الشعار من الفيديو.', 'Logo removed from video.'));
+    } else {
+      const nextChoice: LessonLogoChoice =
+        project.customLogoDataUrl || customLogoDataUrl ? 'custom' : 'institute';
+      setLogoChoice(nextChoice);
+      setProject({
+        ...project,
+        showLogo: true,
+        logoChoice: nextChoice,
+        customLogoDataUrl: project.customLogoDataUrl || customLogoDataUrl,
+      });
+      onToast('success', tr('تم إظهار الشعار على الفيديو.', 'Logo enabled on video.'));
+    }
+  };
+
+  // Clear uploaded custom logo completely
+  const handleRemoveCustomLogo = () => {
+    setCustomLogoDataUrl(undefined);
+    setLogoChoice('none');
+    logoImgRef.current = null;
+    if (project) {
+      setProject({
+        ...project,
+        showLogo: false,
+        logoChoice: 'none',
+        customLogoDataUrl: undefined,
+      });
+    }
+    onToast('info', tr('تم حذف الشعار المخصص من الفيديو.', 'Custom logo deleted.'));
+  };
+
+  // 1-Click Cover Thumbnail PNG download (Title scene at full HD)
+  const handleDownloadThumbnailPng = async () => {
+    if (!project || project.scenes.length === 0) return;
+    await ensureVideoFontsLoaded().catch(() => {});
+    const dims = getCanvasDimensions(project.aspectRatio);
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = dims.width;
+    thumbCanvas.height = dims.height;
+    const ctx = thumbCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const coverScene = project.scenes[0];
+    const resolvedLogo =
+      project.showLogo !== false && project.logoChoice !== 'none' && effectiveLogoUrl
+        ? await loadImageElement(effectiveLogoUrl)
+        : null;
+    const resolvedVisual = coverScene.visualImageDataUrl
+      ? visualImagesRef.current.get(coverScene.visualImageDataUrl) ||
+        (await loadImageElement(coverScene.visualImageDataUrl))
+      : null;
+
+    renderLessonVideoFrame(ctx, {
+      project,
+      scene: coverScene,
+      sceneIndex: 0,
+      totalScenes: project.scenes.length,
+      sceneElapsedMs: 1200,
+      globalTimeMs: 1200,
+      revealedCount: coverScene.bullets.length,
+      showAnswer: Boolean(coverScene.answerText),
+      overallProgress: 0,
+      logoImage: resolvedLogo,
+      customVisualImage: resolvedVisual,
+      strokes: [],
+      activeStroke: null,
+      laserTrail: [],
+      webcamVideo: null,
+    });
+
+    const dataUrl = thumbCanvas.toDataURL('image/png');
+    const safeName = (project.title || 'lesson-cover')
+      .replace(/[\\/:*?"<>|]+/g, '')
+      .trim()
+      .slice(0, 60);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${safeName || 'lesson-cover'}-thumbnail.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    onToast('success', tr('تم تحميل صورة غلاف الفيديو (PNG) بنجاح!', 'Cover thumbnail downloaded!'));
   };
 
   // Generate animated video script via async server job queue
@@ -935,6 +1066,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
             showLogo: logoChoice !== 'none',
             logoChoice,
             logoPosition,
+            logoSize,
+            logoBgPlate,
+            placeName: placeName.trim() || undefined,
+            showSubtitles,
             customLogoDataUrl,
             createdAt: new Date().toISOString(),
           };
@@ -989,6 +1124,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
       showLogo: logoChoice !== 'none',
       logoChoice,
       logoPosition,
+      logoSize,
+      logoBgPlate,
+      placeName: placeName.trim() || undefined,
+      showSubtitles,
       customLogoDataUrl: customLogoDataUrl || summary.customLogoDataUrl,
       createdAt: new Date().toISOString(),
     });
@@ -1462,6 +1601,15 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
       })
     );
 
+    // Explicitly decode the effective logo image before frame 0 so it never flickers or disappears in exports
+    const exportLogoImg =
+      project.showLogo !== false && project.logoChoice !== 'none' && effectiveLogoUrl
+        ? await loadImageElement(effectiveLogoUrl)
+        : null;
+    if (exportLogoImg) {
+      logoImgRef.current = exportLogoImg;
+    }
+
     const dims = getCanvasDimensions(project.aspectRatio);
     // Attach the export canvas to the DOM inside viewport bounds so Chromium never throttles captureStream
     const exportCanvas = document.createElement('canvas');
@@ -1640,7 +1788,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         revealedCount: revealed,
         showAnswer: showAns,
         overallProgress: Math.min(1, clamped / Math.max(1, totalMs)),
-        logoImage: logoImgRef.current,
+        logoImage: exportLogoImg,
         customVisualImage: sc.visualImageDataUrl
           ? visualImagesRef.current.get(sc.visualImageDataUrl) || null
           : null,
@@ -1922,7 +2070,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start sm:self-auto shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('create')}
@@ -2333,10 +2481,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 onPointerLeave={() => {
                   if (isPointerDownRef.current) handleCanvasPointerUp();
                 }}
-                className={`rounded-xl shadow-2xl touch-none select-none ${
+                className={`rounded-xl shadow-2xl touch-none select-none max-w-full ${
                   project.aspectRatio === '9:16'
-                    ? 'max-h-[640px] w-auto aspect-[9/16]'
-                    : 'w-full h-auto aspect-[16/9]'
+                    ? 'max-h-[65dvh] w-auto aspect-[9/16]'
+                    : 'w-full h-auto max-h-[65dvh] aspect-[16/9]'
                 } ${
                   drawTool === 'pointer'
                     ? 'cursor-pointer'
@@ -2409,7 +2557,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
               {/* Row 1: Scene Playback & Step Controls */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={stepBackward}
@@ -2451,7 +2599,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 </div>
 
                 {/* Live Mic & Camera PiP */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={isRecording}
@@ -2560,6 +2708,189 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 </div>
               </div>
 
+              {/* Row 2.5: Pre-Export Logo, Branding & Captions Quick Bar */}
+              {!isRecording && (
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-2 min-w-0">
+                      <Building2 className="w-4 h-4 text-sky-500 shrink-0" />
+                      <span className="truncate">{tr('شعار المكان والهوية قبل التصدير', 'Logo & Branding Before Export')}</span>
+                      {project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none' && effectiveLogoUrl && (
+                        <img
+                          src={effectiveLogoUrl}
+                          alt=""
+                          className="w-7 h-6 rounded border border-slate-200 dark:border-slate-700 bg-white object-contain p-0.5 shrink-0"
+                        />
+                      )}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        disabled={isAutoExporting}
+                        onClick={() =>
+                          handleToggleShowLogo(
+                            !(project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none')
+                          )
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap border transition-colors ${
+                          project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none'
+                            ? 'border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none' ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{tr('إزالة الشعار', 'Hide Logo')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>{tr('إظهار الشعار', 'Show Logo')}</span>
+                          </>
+                        )}
+                      </button>
+
+                      <label className="px-2.5 py-1.5 rounded-lg border border-dashed border-sky-400 dark:border-sky-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/30 cursor-pointer flex items-center gap-1 whitespace-nowrap">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {project.customLogoDataUrl || customLogoDataUrl
+                            ? tr('تغيير لوجو المكان', 'Change Logo')
+                            : tr('رفع لوجو المكان', 'Upload Place Logo')}
+                        </span>
+                        <input
+                          ref={logoQuickFileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            handleLogoUpload(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+
+                      {(project.customLogoDataUrl || customLogoDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveCustomLogo}
+                          className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 text-[11px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                          title={tr('حذف الشعار المخصص', 'Delete Custom Logo')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{tr('حذف اللوجو', 'Delete Logo')}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadThumbnailPng}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                        title={tr('تحميل غلاف الفيديو كصورة PNG', 'Download Video Cover Thumbnail (PNG)')}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>{tr('تحميل الغلاف PNG', 'Cover PNG')}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 rounded-xl px-2.5 sm:px-3 py-2">
+                    <select
+                      value={project.logoChoice || logoChoice}
+                      disabled={isAutoExporting}
+                      onChange={(e) => {
+                        const c = e.target.value as LessonLogoChoice;
+                        if (c === 'custom' && !(project.customLogoDataUrl || customLogoDataUrl)) {
+                          logoQuickFileInputRef.current?.click();
+                          return;
+                        }
+                        setLogoChoice(c);
+                        setProject({ ...project, logoChoice: c, showLogo: c !== 'none' });
+                      }}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-white max-w-full"
+                    >
+                      <option value="institute">{tr('لوجو المعهد', 'Institute Logo')}</option>
+                      <option value="teacher">{tr('لوجو المعلم', 'Teacher Logo')}</option>
+                      <option value="custom">{tr('شعار مخصص', 'Custom Logo')}</option>
+                      <option value="none">{tr('بدون شعار', 'No Logo')}</option>
+                    </select>
+
+                    {project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none' && (
+                      <>
+                        <select
+                          value={project.logoPosition || logoPosition}
+                          disabled={isAutoExporting}
+                          onChange={(e) => {
+                            const pos = e.target.value as LessonLogoPosition;
+                            setLogoPosition(pos);
+                            setProject({ ...project, logoPosition: pos });
+                          }}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-white max-w-full"
+                        >
+                          <option value="auto">{tr('موضع تلقائي', 'Auto Position')}</option>
+                          <option value="right">{tr('يمين أعلى', 'Top Right')}</option>
+                          <option value="left">{tr('يسار أعلى', 'Top Left')}</option>
+                          <option value="center">{tr('وسط أعلى', 'Top Center')}</option>
+                        </select>
+
+                        <select
+                          value={project.logoSize || logoSize}
+                          disabled={isAutoExporting}
+                          onChange={(e) => {
+                            const sz = e.target.value as 'sm' | 'md' | 'lg';
+                            setLogoSize(sz);
+                            setProject({ ...project, logoSize: sz });
+                          }}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-white max-w-full"
+                        >
+                          <option value="sm">{tr('حجم صغير', 'Small')}</option>
+                          <option value="md">{tr('حجم متوسط', 'Medium')}</option>
+                          <option value="lg">{tr('حجم كبير', 'Large')}</option>
+                        </select>
+
+                        <label className="flex items-center gap-1 text-[11px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={(project.logoBgPlate ?? logoBgPlate) !== false}
+                            onChange={(e) => {
+                              setLogoBgPlate(e.target.checked);
+                              setProject({ ...project, logoBgPlate: e.target.checked });
+                            }}
+                            className="rounded accent-sky-600"
+                          />
+                          <span>{tr('خلفية بيضاء', 'White plate')}</span>
+                        </label>
+                      </>
+                    )}
+
+                    <input
+                      type="text"
+                      placeholder={tr('اسم المعهد / المدرسة (اختياري)', 'School / Institute name')}
+                      value={project.placeName ?? placeName}
+                      onChange={(e) => {
+                        setPlaceName(e.target.value);
+                        setProject({ ...project, placeName: e.target.value });
+                      }}
+                      className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[150px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] text-slate-900 dark:text-white"
+                    />
+
+                    <label className="flex items-center gap-1 text-[11px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(project.showSubtitles ?? showSubtitles)}
+                        onChange={(e) => {
+                          setShowSubtitles(e.target.checked);
+                          setProject({ ...project, showSubtitles: e.target.checked });
+                        }}
+                        className="rounded accent-sky-600"
+                      />
+                      <Subtitles className="w-3.5 h-3.5 text-sky-500" />
+                      <span>{tr('شريط ترجمة الشرح', 'Captions')}</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {/* Row 3: Export Audio Mode Selector (With AI Voice / Custom Audio / Silent) */}
               {!isRecording && (
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
@@ -2646,9 +2977,9 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
 
                   {exportAudioMode === 'custom_audio' && (
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-900/60 rounded-xl px-3 py-2">
-                      <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-dashed border-sky-400 text-xs font-bold text-sky-700 dark:text-sky-300 cursor-pointer hover:bg-sky-50">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>
+                      <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-dashed border-sky-400 text-xs font-bold text-sky-700 dark:text-sky-300 cursor-pointer hover:bg-sky-50 max-w-full min-w-0">
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
                           {customAudioName
                             ? customAudioName
                             : tr('اختر ملف صوتي (MP3 / WAV / M4A)', 'Choose audio file (MP3 / WAV / M4A)')}
@@ -2709,16 +3040,16 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                       type="button"
                       disabled={isAutoExporting || countdown !== null}
                       onClick={handleStartLiveRecording}
-                      className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                      className="w-full sm:w-auto sm:flex-1 sm:min-w-[190px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2"
                     >
-                      <span className="w-2.5 h-2.5 rounded-full bg-white" />
-                      <span>{tr('ابدأ تسجيل شرحي بصوتي', 'Record With My Voice')}</span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-white shrink-0" />
+                      <span className="truncate">{tr('ابدأ تسجيل شرحي بصوتي', 'Record With My Voice')}</span>
                     </button>
                     <button
                       type="button"
                       disabled={isAutoExporting || countdown !== null}
                       onClick={handleAutoExportVideo}
-                      className={`flex-1 min-w-[220px] py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                      className={`w-full sm:w-auto sm:flex-1 sm:min-w-[200px] py-2.5 px-4 rounded-xl disabled:opacity-50 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 ${
                         exportAudioMode === 'silent'
                           ? 'bg-slate-700 hover:bg-slate-800'
                           : 'bg-emerald-600 hover:bg-emerald-700'
@@ -2778,7 +3109,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
           </div>
 
           {/* RIGHT SIDE DECK: SCENES / EDIT / STYLE (4 cols) */}
-          <div className="xl:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[820px]">
+          <div className="xl:col-span-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[75dvh] xl:max-h-[calc(100dvh-8.5rem)]">
             <div className="p-2 border-b border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-1 bg-slate-50 dark:bg-slate-800/50">
               <button
                 type="button"
@@ -3249,9 +3580,18 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                      {tr('شعار المكان أعلى الفيديو', 'Logo Watermark')}
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        {tr('شعار المكان أعلى الفيديو', 'Logo Watermark')}
+                      </label>
+                      {project.showLogo !== false && (project.logoChoice || logoChoice) !== 'none' && effectiveLogoUrl && (
+                        <img
+                          src={effectiveLogoUrl}
+                          alt=""
+                          className="w-8 h-6 rounded border border-slate-200 dark:border-slate-700 bg-white object-contain p-0.5 shrink-0"
+                        />
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
                         [
@@ -3265,6 +3605,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => {
+                            if (opt.id === 'custom' && !(project.customLogoDataUrl || customLogoDataUrl)) {
+                              logoQuickFileInputRef.current?.click();
+                              return;
+                            }
                             setLogoChoice(opt.id);
                             setProject({
                               ...project,
@@ -3283,19 +3627,36 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                       ))}
                     </div>
 
-                    <label className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{tr('رفع شعار خاص (PNG/JPG)', 'Upload Custom Logo')}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          handleLogoUpload(e.target.files?.[0]);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <label className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer min-w-0">
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
+                          {project.customLogoDataUrl || customLogoDataUrl
+                            ? tr('تغيير الشعار المخصص', 'Change Custom Logo')
+                            : tr('رفع شعار خاص (PNG/JPG)', 'Upload Custom Logo')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            handleLogoUpload(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {(project.customLogoDataUrl || customLogoDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveCustomLogo}
+                          className="py-2 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-300 hover:bg-rose-100 text-xs font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                          title={tr('حذف الشعار المخصص', 'Delete Custom Logo')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{tr('حذف', 'Delete')}</span>
+                        </button>
+                      )}
+                    </div>
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-500 mb-1">
@@ -3315,6 +3676,55 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                         <option value="left">{tr('يسار أعلى', 'Top Left')}</option>
                         <option value="center">{tr('وسط أعلى', 'Top Center')}</option>
                       </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                          {tr('حجم الشعار', 'Logo Size')}
+                        </label>
+                        <select
+                          value={project.logoSize || logoSize}
+                          onChange={(e) => {
+                            const sz = e.target.value as 'sm' | 'md' | 'lg';
+                            setLogoSize(sz);
+                            setProject({ ...project, logoSize: sz });
+                          }}
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="sm">{tr('صغير', 'Small')}</option>
+                          <option value="md">{tr('متوسط', 'Medium')}</option>
+                          <option value="lg">{tr('كبير', 'Large')}</option>
+                        </select>
+                      </div>
+                      <label className="flex items-end pb-1.5 gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={(project.logoBgPlate ?? logoBgPlate) !== false}
+                          onChange={(e) => {
+                            setLogoBgPlate(e.target.checked);
+                            setProject({ ...project, logoBgPlate: e.target.checked });
+                          }}
+                          className="rounded accent-sky-600"
+                        />
+                        <span>{tr('خلفية بيضاء', 'White plate')}</span>
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        {tr('اسم المعهد / المكان (اختياري)', 'Place / Institute Name')}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={tr('يظهر في الغلاف وتذييل الفيديو', 'Shown on cover & footer')}
+                        value={project.placeName ?? placeName}
+                        onChange={(e) => {
+                          setPlaceName(e.target.value);
+                          setProject({ ...project, placeName: e.target.value });
+                        }}
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                      />
                     </div>
                   </div>
                 </div>
@@ -3405,19 +3815,26 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
           RECORDED / EXPORTED VIDEO PREVIEW & DOWNLOAD MODAL
           ================================================= */}
       {exportedVideo && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-xs flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 overflow-hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExportedVideo(null);
+          }}
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
                     {tr('فيديو الشرح جاهز للتحميل', 'Your Video Is Ready to Download')}
                   </h3>
-                  <div className="text-xs text-slate-500 tabular-nums flex flex-wrap items-center gap-1.5">
+                  <div className="text-[11px] sm:text-xs text-slate-500 tabular-nums flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="truncate max-w-full">
+                      {exportedVideo.fileName}
+                    </span>
                     <span>
-                      {exportedVideo.fileName} ·{' '}
-                      {formatDurationMMSS(videoMetaDurationSec ?? exportedVideo.durationSec)} ·{' '}
+                      · {formatDurationMMSS(videoMetaDurationSec ?? exportedVideo.durationSec)} ·{' '}
                       {formatBytes(exportedVideo.blob.size)}
                     </span>
                     <span className="inline-flex items-center gap-1 font-bold">
@@ -3440,13 +3857,13 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
               <button
                 type="button"
                 onClick={() => setExportedVideo(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 bg-slate-950 flex items-center justify-center">
+            <div className="p-3 sm:p-5 bg-slate-950 flex-1 min-h-0 overflow-y-auto flex items-center justify-center">
               <video
                 src={exportedVideo.url}
                 controls
@@ -3459,24 +3876,24 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                     setVideoMetaDurationSec(Math.round(d));
                   }
                 }}
-                className="max-h-[420px] w-full rounded-xl bg-black"
+                className="max-h-[55dvh] sm:max-h-[60dvh] w-full max-w-full object-contain rounded-xl bg-black"
               />
             </div>
 
-            <div className="px-5 py-4 flex flex-wrap items-center justify-end gap-2.5">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 pb-safe border-t border-slate-100 dark:border-slate-800 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setExportedVideo(null)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center justify-center"
               >
                 {tr('العودة للاستوديو', 'Back to Studio')}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadExportedVideo}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center gap-2"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-4 h-4 shrink-0" />
                 <span>
                   {tr(`تحميل الفيديو (.${exportedVideo.ext})`, `Download Video (.${exportedVideo.ext})`)}
                 </span>
