@@ -51,6 +51,16 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Lesson Summaries PDF Studio - ملخصات الدروس PDF
+    match /lessonSummaries/{summaryId} {
+      allow read, write: if true;
+    }
+
+    // Lesson Explainer Motion Videos - مشاريع فيديو الشرح التفاعلي
+    match /lessonVideos/{videoId} {
+      allow read, write: if true;
+    }
+
     // Connection Test
     match /test/{testId} {
       allow read, write: if true;

@@ -478,3 +478,97 @@ export interface LessonSummaryData {
   updatedAt?: string;
 }
 
+/* =========================================================
+   LESSON EXPLAINER MOTION VIDEO STUDIO (قسم فيديو الشرح التفاعلي)
+   ========================================================= */
+
+export type LessonVideoThemeId =
+  | 'navy_gold'
+  | 'chalkboard'
+  | 'studio_dark'
+  | 'clean_light'
+  | 'emerald_lab';
+
+export type LessonVideoSceneKind =
+  | 'title'
+  | 'objectives'
+  | 'concepts'
+  | 'formula'
+  | 'steps'
+  | 'comparison'
+  | 'example'
+  | 'quiz'
+  | 'recap';
+
+export type LessonVideoTransition = 'slide' | 'fade' | 'zoom' | 'wipe';
+export type LessonVideoAspectRatio = '16:9' | '9:16';
+
+export type LessonVideoVisualType =
+  | 'auto'
+  | 'none'
+  | 'atom'
+  | 'wave'
+  | 'circuit'
+  | 'graph'
+  | 'forces'
+  | 'orbit'
+  | 'dna'
+  | 'beaker'
+  | 'geometry'
+  | 'chart'
+  | 'timeline'
+  | 'lightbulb'
+  | 'globe'
+  | 'magnet'
+  | 'brain'
+  | 'custom';
+
+export interface LessonVideoComparison {
+  leftTitle: string;
+  leftItems: string[];
+  rightTitle: string;
+  rightItems: string[];
+}
+
+export interface LessonVideoScene {
+  id: string;
+  number: number;
+  kind: LessonVideoSceneKind;
+  badge?: string;
+  title: string;
+  subtitle?: string;
+  bullets: string[];
+  formula?: string;
+  formulaNote?: string;
+  comparison?: LessonVideoComparison;
+  answerText?: string;
+  callout?: string;
+  speakerNotes: string;
+  durationSec: number;
+  transition?: LessonVideoTransition;
+  visualType?: LessonVideoVisualType;
+  visualCaption?: string;
+  visualImageDataUrl?: string;
+}
+
+export interface LessonVideoProject {
+  id: string;
+  title: string;
+  subtitle: string;
+  subject: string;
+  grade: string;
+  term?: string;
+  teacherName: string;
+  language: LessonSummaryLanguage;
+  themeId: LessonVideoThemeId;
+  aspectRatio: LessonVideoAspectRatio;
+  showLogo?: boolean;
+  logoChoice?: LessonLogoChoice;
+  logoPosition?: LessonLogoPosition;
+  customLogoDataUrl?: string;
+  sourceFileNames?: string[];
+  scenes: LessonVideoScene[];
+  createdAt: string;
+  updatedAt?: string;
+}
+

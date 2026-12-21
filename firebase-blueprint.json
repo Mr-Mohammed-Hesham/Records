@@ -214,6 +214,43 @@
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "lessonSummaries": {
+      "title": "Lesson Summaries (ملخصات الدروس PDF)",
+      "description": "Structured multi-page PDF study booklets generated from uploaded lesson files",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "subject": { "type": "string" },
+        "grade": { "type": "string" },
+        "term": { "type": "string" },
+        "language": { "type": "string" },
+        "depth": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "lessonVideos": {
+      "title": "Lesson Motion Video Projects (مشاريع فيديو الشرح التفاعلي)",
+      "description": "Animated scene storyboards and teacher scripts generated from uploaded lessons",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "subject": { "type": "string" },
+        "grade": { "type": "string" },
+        "term": { "type": "string" },
+        "language": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "themeId": { "type": "string" },
+        "aspectRatio": { "type": "string" },
+        "scenes": { "type": "array" },
+        "sourceFileNames": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
     }
   }
 }

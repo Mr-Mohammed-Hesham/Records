@@ -2023,6 +2023,672 @@ app.post(
   }
 );
 
+// =========================================================
+// LESSON EXPLAINER MOTION VIDEO SCRIPT (async job queue)
+// =========================================================
+
+interface LessonVideoJob {
+  id: string;
+  status: "running" | "done" | "error";
+  stage: "analyzing" | "scripting" | "designing" | "finalizing" | "done" | "error";
+  data?: any;
+  error?: string;
+  statusCode?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const lessonVideoJobs = new Map<string, LessonVideoJob>();
+
+function pruneOldLessonVideoJobs() {
+  const now = Date.now();
+  for (const [id, job] of lessonVideoJobs.entries()) {
+    if (now - job.updatedAt > LESSON_JOB_TTL_MS) {
+      lessonVideoJobs.delete(id);
+    }
+  }
+}
+
+async function extractUploadedLessonBlocks(
+  files: any[],
+  lessonText: string,
+  language: string
+): Promise<{ ok: boolean; blocks?: any[]; status?: number; error?: string }> {
+  const inputBlocks: any[] = [];
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+  const hasFiles = Array.isArray(files) && files.length > 0;
+
+  if (hasText) {
+    inputBlocks.push({
+      type: "text",
+      text: `=== LESSON TEXT / NOTES PROVIDED BY TEACHER ===\n${lessonText.trim().slice(0, 80000)}`,
+    });
+  }
+
+  if (hasFiles) {
+    for (const f of files) {
+      let base64Data = String(f?.data || "");
+      if (base64Data.includes(",")) {
+        base64Data = base64Data.split(",")[1];
+      }
+      if (!base64Data) continue;
+
+      const mimeType = String(f?.mimeType || "").toLowerCase();
+      const fileName = String(f?.name || "lesson-file");
+      const lowerName = fileName.toLowerCase();
+
+      if (
+        mimeType.startsWith("text/") ||
+        lowerName.endsWith(".md") ||
+        lowerName.endsWith(".txt") ||
+        lowerName.endsWith(".csv")
+      ) {
+        try {
+          const decoded = Buffer.from(base64Data, "base64").toString("utf-8");
+          if (decoded.trim()) {
+            inputBlocks.push({
+              type: "text",
+              text: `=== ATTACHED LESSON TEXT FILE (${fileName}) ===\n${decoded.slice(0, 80000)}`,
+            });
+          }
+          continue;
+        } catch {
+          // skip
+        }
+      }
+
+      if (
+        lowerName.endsWith(".docx") ||
+        mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      ) {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromDocx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error:
+                language === "en"
+                  ? `Could not extract readable text from "${fileName}". If it contains only scanned images, please save it as PDF and re-upload.`
+                  : `تعذر استخراج نص مقروء من ملف وورد "${fileName}". إذا كان يحتوي على صور فقط، يرجى حفظه بصيغة PDF وإعادة رفعه.`,
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED WORD DOCUMENT (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error:
+              language === "en"
+                ? `Could not read Word file "${fileName}". Please export it as PDF and re-upload.`
+                : `تعذرت قراءة ملف وورد "${fileName}". تأكد أنه غير محمي بكلمة مرور أو احفظه بصيغة PDF ثم أعد رفعه.`,
+          };
+        }
+      }
+
+      if (
+        lowerName.endsWith(".pptx") ||
+        mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      ) {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromPptx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error:
+                language === "en"
+                  ? `Could not extract readable text from "${fileName}". Please export the slides as PDF and re-upload.`
+                  : `تعذر استخراج نص مقروء من عرض باوربوينت "${fileName}". يرجى تصدير العرض بصيغة PDF وإعادة رفعه.`,
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED POWERPOINT PRESENTATION (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error:
+              language === "en"
+                ? `Could not read PowerPoint file "${fileName}". Please export it as PDF and re-upload.`
+                : `تعذرت قراءة ملف باوربوينت "${fileName}". صدّره بصيغة PDF ثم أعد رفعه.`,
+          };
+        }
+      }
+
+      if (
+        lowerName.endsWith(".doc") ||
+        lowerName.endsWith(".ppt") ||
+        mimeType === "application/msword" ||
+        mimeType === "application/vnd.ms-powerpoint"
+      ) {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = extractReadableLegacyOfficeText(buf);
+          if (!extracted || extracted.length < 40) {
+            const extLabel = lowerName.endsWith(".ppt") ? "PPTX أو PDF" : "DOCX أو PDF";
+            return {
+              ok: false,
+              status: 400,
+              error:
+                language === "en"
+                  ? `Legacy file "${fileName}" could not be read reliably. Please save it as ${extLabel}.`
+                  : `صيغة الملف القديم "${fileName}" لم يُمكن قراءتها بدقة. يرجى حفظه بصيغة ${extLabel} والمحاولة مجدداً.`,
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED LEGACY OFFICE DOCUMENT (${fileName}) ===\n${extracted.slice(0, 80000)}`,
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error:
+              language === "en"
+                ? `Could not read "${fileName}". Please convert it to PDF.`
+                : `تعذرت قراءة الملف "${fileName}". يرجى تحويله إلى PDF والمحاولة مجدداً.`,
+          };
+        }
+      }
+
+      if (mimeType === "application/pdf" || lowerName.endsWith(".pdf")) {
+        inputBlocks.push({
+          type: "document",
+          mime_type: "application/pdf",
+          data: base64Data,
+        });
+      } else if (mimeType.startsWith("image/")) {
+        inputBlocks.push({
+          type: "image",
+          mime_type: mimeType,
+          data: base64Data,
+        });
+      }
+    }
+  }
+
+  return { ok: true, blocks: inputBlocks };
+}
+
+async function generateLessonVideoPayload(
+  body: any,
+  onStage?: (stage: LessonVideoJob["stage"]) => void
+): Promise<LessonSummaryResult> {
+  const {
+    files = [],
+    lessonText = "",
+    lessonTitle = "",
+    subject = "",
+    grade = "",
+    term = "",
+    teacherName = "مستر محمد هشام",
+    language = "ar",
+    sceneCount = "medium", // 'short' (6-7) | 'medium' (9-11) | 'long' (13-16)
+    pacing = "normal", // 'fast' | 'normal' | 'detailed'
+    extraInstructions = "",
+  } = body || {};
+
+  const hasFiles = Array.isArray(files) && files.length > 0;
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+
+  if (!hasFiles && !hasText) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        language === "en"
+          ? "Please upload a lesson file (PDF/Word/PowerPoint/image) or paste lesson content."
+          : "يرجى رفع ملف الدرس (PDF أو وورد أو باوربوينت أو صورة) أو لصق نص الدرس أولاً.",
+    };
+  }
+
+  onStage?.("analyzing");
+  const extracted = await extractUploadedLessonBlocks(files, lessonText, language);
+  if (!extracted.ok || !extracted.blocks || extracted.blocks.length === 0) {
+    return {
+      ok: false,
+      status: extracted.status || 400,
+      error:
+        extracted.error ||
+        (language === "en"
+          ? "No readable lesson content was found."
+          : "لم يتم العثور على محتوى مقروء داخل الملف المرفوع."),
+    };
+  }
+
+  const ai = getGeminiClient();
+
+  const targetScenes =
+    sceneCount === "short"
+      ? "6 to 7 punchy visual motion scenes"
+      : sceneCount === "long"
+      ? "13 to 16 rich, thorough motion scenes"
+      : "9 to 11 well-paced motion scenes";
+
+  const defaultDur = pacing === "fast" ? 7 : pacing === "detailed" ? 12 : 9;
+
+  const languageRule =
+    language === "en"
+      ? "Write ALL slide titles, bullets, speakerNotes, and callouts in crisp, engaging academic English. Keep mathematical formulas in clean standard Unicode notation."
+      : language === "bilingual"
+      ? "اكتب عناوين ونقاط المشاهد ونص الشرح (speakerNotes) بلغة عربية فصحى سلسة وواضحة ومباشرة مناسبة للعرض المرئي والشرح الصوتي، مع إدراج المصطلح العلمي الإنجليزي بين قوسين فقط عند الحاجة، واستخدام علامات الترقيم العربية الصحيحة."
+      : "اكتب جميع النصوص المرئية على المشاهد ونص الشرح الصوتي (speakerNotes) بلغة عربية فصحى تعليمية سلسة وجذابة وواضحة جداً ومناسبة للنطق أثناء الشرح للطلاب، مع تجنّب الحشو والفقرات الطويلة على الشاشة، واستخدام علامات الترقيم العربية الصحيحة (، ؛ ؟ .)، مع إبقاء القوانين والرموز الرياضية بصيغة Unicode واضحة ونظيفة دون أوامر LaTeX خام.";
+
+  const systemInstruction = `You are a master educational motion-graphics director and storyboard writer helping ${teacherName || "the teacher"} turn an uploaded lesson into an animated explainer video deck they will present and record voiceover on.
+
+CRITICAL MOTION-VIDEO DESIGN RULES:
+1. Ground 100% of scenes strictly in the uploaded lesson content! Cover every key idea, rule, example, and takeaway.
+2. ${languageRule}
+3. Target length: ${targetScenes}.
+4. Every scene MUST be visually clean and scannable for a motion video slide (NOT a wall of text!):
+   - title: short, punchy headline (3 to 8 words max).
+   - subtitle: short clarifying line (optional, max 12 words).
+   - badge: short 1-3 word scene label (e.g., "مقدمة الدرس", "القانون الأساسي", "خطوات الحل", "مقارنة", "مثال محلول", "سؤال سريع", "خلاصة الدرس").
+   - bullets: 2 to 4 crisp, short kinetic points (each under 14 words so they look gorgeous when animated one by one on a 16:9 / 9:16 canvas!).
+   - speakerNotes: 2 to 4 natural, conversational teacher-script sentences written for the teacher to read aloud while presenting this scene (the teleprompter!).
+5. Use varied scene kinds in a compelling teaching arc:
+   - Scene 1 MUST be kind "title" (opening cover slide).
+   - Include "objectives" (learning goals).
+   - Mix "concepts", "formula" (whenever formulas/rules/laws exist — set the ` + "`formula`" + ` and ` + "`formulaNote`" + ` fields), "steps" (sequential process or derivation), "comparison" (fill the ` + "`comparison`" + ` object with leftTitle, leftItems, rightTitle, rightItems when comparing 2 ideas), "example" (solved problem with steps in bullets and final answer in answerText), and "quiz" (quick student check question with answer in answerText!).
+   - Final scene MUST be kind "recap" (memorable summary takeaways).
+6. Format mathematical and scientific symbols with clean Unicode (×, ÷, ±, ≈, ≠, ≤, ≥, →, √, Δ, θ, π, Ω, μ, λ, ², ³, ½, Σ, ∫) — NEVER raw LaTeX backslashes.
+7. Set transition for variety across "slide", "fade", "zoom", "wipe". Set durationSec around ${defaultDur} seconds (range 6 to 18 seconds depending on content density).
+8. STRICT VISUAL RELEVANCE RULE — Default visualType to "none"! ONLY choose a diagram ("atom", "circuit", "wave", "graph", "forces", "orbit", "dna", "beaker", "geometry", "chart", "timeline", "globe", "magnet") when that EXACT animated diagram directly illustrates THIS specific scene's subject, question, or explanation (for example: "circuit" ONLY for electric circuits/Ohm's law/resistors/current; "geometry" ONLY for triangles/angles/Pythagoras; "dna" ONLY for DNA/genes/chromosomes; "beaker" ONLY for chemical reactions/solutions/acids-bases; "timeline" ONLY for real dated historical events; "globe" ONLY for real geography/earth/continents/climate). NEVER add decorative/generic drawings (avoid "lightbulb" and "brain") and ALWAYS use "none" for: "comparison", "objectives", "recap", language/grammar/literature/religious/philosophy lessons, verbal definitions, or quiz questions where a science/math diagram does not directly help solve the question. When visualType is "none", leave visualCaption empty/omitted. When visualType is not "none", add a very short visualCaption (2 to 5 words) describing exactly what the diagram shows for this scene.`;
+
+  const inputBlocks = [
+    ...extracted.blocks,
+    {
+      type: "text",
+      text: `Create the complete animated motion-video storyboard JSON for this lesson using:
+- Preferred Title: ${lessonTitle?.trim() || "Auto-detect from lesson"}
+- Preferred Subject: ${subject?.trim() || "Auto-detect from lesson"}
+- Preferred Grade: ${grade?.trim() || "Auto-detect from lesson"}
+- Academic Term: ${term?.trim() || "General"}
+- Teacher Name: ${teacherName?.trim() || "مستر محمد هشام"}
+- Output Language: ${language}
+- Target Scenes: ${targetScenes}
+- Default Pacing: ~${defaultDur}s per scene
+- Extra Teacher Instructions: ${extraInstructions?.trim() || "None"}`,
+    },
+  ];
+
+  const responseSchema = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      subtitle: { type: "string" },
+      subject: { type: "string" },
+      grade: { type: "string" },
+      scenes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            number: { type: "integer" },
+            kind: {
+              type: "string",
+              enum: [
+                "title",
+                "objectives",
+                "concepts",
+                "formula",
+                "steps",
+                "comparison",
+                "example",
+                "quiz",
+                "recap",
+              ],
+            },
+            badge: { type: "string" },
+            title: { type: "string" },
+            subtitle: { type: "string" },
+            bullets: { type: "array", items: { type: "string" } },
+            formula: { type: "string" },
+            formulaNote: { type: "string" },
+            comparison: {
+              type: "object",
+              properties: {
+                leftTitle: { type: "string" },
+                leftItems: { type: "array", items: { type: "string" } },
+                rightTitle: { type: "string" },
+                rightItems: { type: "array", items: { type: "string" } },
+              },
+              required: ["leftTitle", "leftItems", "rightTitle", "rightItems"],
+            },
+            answerText: { type: "string" },
+            callout: { type: "string" },
+            speakerNotes: { type: "string" },
+            durationSec: { type: "integer" },
+            transition: { type: "string", enum: ["slide", "fade", "zoom", "wipe"] },
+            visualType: {
+              type: "string",
+              enum: [
+                "auto",
+                "none",
+                "atom",
+                "circuit",
+                "wave",
+                "graph",
+                "forces",
+                "orbit",
+                "dna",
+                "beaker",
+                "geometry",
+                "chart",
+                "timeline",
+                "globe",
+                "magnet",
+              ],
+            },
+            visualCaption: { type: "string" },
+          },
+          required: ["number", "kind", "title", "bullets", "speakerNotes", "durationSec"],
+        },
+      },
+    },
+    required: ["title", "subtitle", "subject", "grade", "scenes"],
+  };
+
+  onStage?.("scripting");
+  const designTimer = setTimeout(() => onStage?.("designing"), 9000);
+  let interaction: any = null;
+  let lastErr: any = null;
+
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction: systemInstruction,
+          input: inputBlocks,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: responseSchema,
+          },
+        });
+        break;
+      } catch (err: any) {
+        lastErr = err;
+        if (isTransientModelError(err) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+          continue;
+        }
+        break;
+      }
+    }
+  } finally {
+    clearTimeout(designTimer);
+  }
+
+  if (!interaction?.output_text) {
+    console.error("Lesson video script generation failed:", lastErr);
+    const msg = lastErr?.message || "Failed to generate video storyboard.";
+    const status =
+      lastErr?.status === 429 || String(msg).includes("429")
+        ? 429
+        : lastErr?.status === 403 || String(msg).includes("API_KEY")
+        ? 403
+        : 500;
+    return {
+      ok: false,
+      status,
+      error:
+        language === "en"
+          ? `Could not build the motion video scenes: ${msg}`
+          : `تعذر تجهيز مشاهد فيديو الشرح عبر الذكاء الاصطناعي: ${msg}`,
+    };
+  }
+
+  onStage?.("finalizing");
+  const rawText = interaction.output_text.trim();
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const cleaned = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    parsed = JSON.parse(cleaned);
+  }
+
+  const transitions = ["slide", "fade", "zoom", "wipe"];
+  const validKinds = new Set([
+    "title",
+    "objectives",
+    "concepts",
+    "formula",
+    "steps",
+    "comparison",
+    "example",
+    "quiz",
+    "recap",
+  ]);
+
+  const validVisualTypes = new Set([
+    "auto",
+    "none",
+    "atom",
+    "circuit",
+    "wave",
+    "graph",
+    "forces",
+    "orbit",
+    "dna",
+    "beaker",
+    "geometry",
+    "chart",
+    "timeline",
+    "globe",
+    "magnet",
+  ]);
+
+  const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  const scenes = rawScenes.map((s: any, idx: number) => {
+    const kind = validKinds.has(s?.kind) ? s.kind : idx === 0 ? "title" : "concepts";
+    const dur = Math.min(25, Math.max(5, Math.round(Number(s?.durationSec) || defaultDur)));
+    const scene: any = {
+      id: `sc_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      number: idx + 1,
+      kind,
+      badge: s?.badge ? String(s.badge).trim() : undefined,
+      title: String(s?.title || (language === "en" ? `Scene ${idx + 1}` : `المشهد ${idx + 1}`)).trim(),
+      subtitle: s?.subtitle ? String(s.subtitle).trim() : undefined,
+      bullets: Array.isArray(s?.bullets)
+        ? s.bullets.map((b: any) => String(b || "").trim()).filter(Boolean).slice(0, 6)
+        : [],
+      formula: s?.formula ? String(s.formula).trim() : undefined,
+      formulaNote: s?.formulaNote ? String(s.formulaNote).trim() : undefined,
+      answerText: s?.answerText ? String(s.answerText).trim() : undefined,
+      callout: s?.callout ? String(s.callout).trim() : undefined,
+      speakerNotes: String(s?.speakerNotes || "").trim(),
+      durationSec: dur,
+      transition: transitions.includes(s?.transition)
+        ? s.transition
+        : transitions[idx % transitions.length],
+      visualType: (() => {
+        if (kind === "comparison" || kind === "objectives" || kind === "recap") return "none";
+        if (validVisualTypes.has(s?.visualType)) {
+          if (s.visualType === "lightbulb" || s.visualType === "brain") return "none";
+          return s.visualType;
+        }
+        return "none";
+      })(),
+      visualCaption:
+        s?.visualType &&
+        s.visualType !== "none" &&
+        s.visualType !== "lightbulb" &&
+        s.visualType !== "brain" &&
+        kind !== "comparison" &&
+        kind !== "objectives" &&
+        kind !== "recap" &&
+        s?.visualCaption
+          ? String(s.visualCaption).trim().slice(0, 60)
+          : undefined,
+    };
+
+    if (
+      s?.comparison &&
+      typeof s.comparison === "object" &&
+      Array.isArray(s.comparison.leftItems) &&
+      Array.isArray(s.comparison.rightItems)
+    ) {
+      scene.comparison = {
+        leftTitle: String(s.comparison.leftTitle || (language === "en" ? "First" : "الجانب الأول")),
+        leftItems: s.comparison.leftItems.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, 5),
+        rightTitle: String(s.comparison.rightTitle || (language === "en" ? "Second" : "الجانب الثاني")),
+        rightItems: s.comparison.rightItems.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, 5),
+      };
+    }
+
+    return scene;
+  });
+
+  if (scenes.length === 0) {
+    return {
+      ok: false,
+      status: 500,
+      error:
+        language === "en"
+          ? "No scenes were generated. Please try again with clearer lesson content."
+          : "لم يتم توليد مشاهد من الملف المرفوع. يرجى المحاولة مرة أخرى بنص أوضح.",
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      title: lessonTitle?.trim() || parsed.title || (language === "en" ? "Lesson Explainer Video" : "فيديو شرح الدرس"),
+      subtitle: parsed.subtitle || (language === "en" ? "Interactive Animated Lesson" : "شرح مرئي تفاعلي بالرسوم المتحركة"),
+      subject: subject?.trim() || parsed.subject || (language === "en" ? "General" : "مادة عامة"),
+      grade: grade?.trim() || parsed.grade || (language === "en" ? "All Grades" : "عام"),
+      term: term?.trim() || "",
+      language,
+      teacherName: teacherName?.trim() || "مستر محمد هشام",
+      sourceFileNames: hasFiles ? files.map((f: any) => String(f?.name || "file")) : [],
+      scenes,
+    },
+  };
+}
+
+app.post(
+  [
+    "/api/generate-lesson-video/start",
+    "/api/generate-lesson-video/start/",
+    "/Records/api/generate-lesson-video/start",
+    "/Records/api/generate-lesson-video/start/",
+  ],
+  (req, res) => {
+    pruneOldLessonVideoJobs();
+    const body = req.body || {};
+    const hasFiles = Array.isArray(body.files) && body.files.length > 0;
+    const hasText = typeof body.lessonText === "string" && body.lessonText.trim().length > 0;
+
+    if (!hasFiles && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error:
+          body.language === "en"
+            ? "Please upload a lesson file or paste lesson content."
+            : "يرجى رفع ملف الدرس أو لصق نص الدرس أولاً.",
+      });
+    }
+
+    const jobId = `lvj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job: LessonVideoJob = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now,
+    };
+    lessonVideoJobs.set(jobId, job);
+
+    generateLessonVideoPayload(body, (stage) => {
+      const current = lessonVideoJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    })
+      .then((result) => {
+        const current = lessonVideoJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        if (result.ok) {
+          current.status = "done";
+          current.stage = "done";
+          current.data = result.data;
+        } else {
+          current.status = "error";
+          current.stage = "error";
+          current.error = result.error;
+          current.statusCode = result.status;
+        }
+      })
+      .catch((err: any) => {
+        console.error("Error in background lesson video job:", err);
+        const current = lessonVideoJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        current.status = "error";
+        current.stage = "error";
+        current.statusCode = 500;
+        current.error = err?.message || "حدث خطأ غير متوقع أثناء إعداد مشاهد الفيديو.";
+      });
+
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing",
+    });
+  }
+);
+
+app.get(
+  [
+    "/api/generate-lesson-video/status/:jobId",
+    "/api/generate-lesson-video/status/:jobId/",
+    "/Records/api/generate-lesson-video/status/:jobId",
+    "/Records/api/generate-lesson-video/status/:jobId/",
+  ],
+  (req, res) => {
+    pruneOldLessonVideoJobs();
+    const job = lessonVideoJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "لم يتم العثور على طلب تجهيز الفيديو أو انتهت صلاحيته. يرجى إعادة المحاولة.",
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : undefined,
+      error: job.status === "error" ? job.error : undefined,
+      statusCode: job.statusCode,
+    });
+  }
+);
+
 // Explicit JSON 404 for any unhandled API routes
 app.all(["/api/*", "/Records/api/*", "/Hesham-Exam/api/*"], (_req, res) => {
   res.status(404).json({

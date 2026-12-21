@@ -42,6 +42,7 @@ import {
   TeacherTask,
   TeacherNote,
   LessonSummaryData,
+  LessonVideoProject,
 } from '../types';
 
 import { DEFAULT_GRADING_SCALE } from '../utils/grading';
@@ -415,6 +416,7 @@ export const CACHE_KEYS = {
   TEACHER_TASKS: 'mmh_cached_teacher_tasks',
   TEACHER_NOTES: 'mmh_cached_teacher_notes',
   LESSON_SUMMARIES: 'mmh_cached_lesson_summaries',
+  LESSON_VIDEOS: 'mmh_cached_lesson_videos',
 };
 
 export enum OperationType {
@@ -500,6 +502,7 @@ export function notifySubscribers(): void {
   const currentTeacherTasks = getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []);
   const currentTeacherNotes = getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []);
   const currentLessonSummaries = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
+  const currentLessonVideos = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
 
   const data: RealtimeData = {
     students: currentStudents,
@@ -513,6 +516,7 @@ export function notifySubscribers(): void {
     teacherTasks: currentTeacherTasks,
     teacherNotes: currentTeacherNotes,
     lessonSummaries: currentLessonSummaries,
+    lessonVideos: currentLessonVideos,
   };
 
   realtimeSubscribers.forEach((cb) => {
@@ -2011,6 +2015,64 @@ export async function deleteLessonSummary(summaryId: string): Promise<void> {
 }
 
 /* =========================================================
+   LESSON EXPLAINER MOTION VIDEOS (فيديوهات الشرح التفاعلية)
+   ========================================================= */
+
+export async function saveLessonVideo(
+  project: Omit<LessonVideoProject, 'id'> & { id?: string }
+): Promise<LessonVideoProject> {
+  const docId =
+    project.id && project.id.trim() !== ''
+      ? project.id
+      : doc(collection(db, 'lessonVideos')).id;
+  const now = new Date().toISOString();
+
+  const fullProject: LessonVideoProject = {
+    ...project,
+    id: docId,
+    createdAt: project.createdAt || now,
+    updatedAt: now,
+  };
+
+  const current = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
+  const updated = [fullProject, ...current.filter((v) => v.id !== docId)];
+  try {
+    localStorage.setItem(CACHE_KEYS.LESSON_VIDEOS, JSON.stringify(updated));
+  } catch {
+    try {
+      localStorage.setItem(CACHE_KEYS.LESSON_VIDEOS, JSON.stringify(updated.slice(0, 20)));
+    } catch {
+      // ignore if browser storage is full
+    }
+  }
+  notifySubscribers();
+
+  try {
+    const { id: _ignoreId, ...payload } = fullProject;
+    await setDoc(doc(db, 'lessonVideos', docId), sanitizeForFirestore(payload));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `lessonVideos/${docId}`);
+  }
+
+  return fullProject;
+}
+
+export async function deleteLessonVideo(videoId: string): Promise<void> {
+  const current = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
+  setCachedData(
+    CACHE_KEYS.LESSON_VIDEOS,
+    current.filter((v) => v.id !== videoId)
+  );
+  notifySubscribers();
+
+  try {
+    await deleteDoc(doc(db, 'lessonVideos', videoId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `lessonVideos/${videoId}`);
+  }
+}
+
+/* =========================================================
    ALL DATA REALTIME
    ========================================================= */
 
@@ -2026,6 +2088,7 @@ export interface RealtimeData {
   teacherTasks: TeacherTask[];
   teacherNotes: TeacherNote[];
   lessonSummaries: LessonSummaryData[];
+  lessonVideos: LessonVideoProject[];
 }
 
 /**
@@ -2046,6 +2109,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       teacherTasksSnap,
       teacherNotesSnap,
       lessonSummariesSnap,
+      lessonVideosSnap,
     ] = await Promise.allSettled([
       getDocs(collection(db, 'students')),
       getDocs(collection(db, 'exams')),
@@ -2058,6 +2122,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       getDocs(collection(db, 'teacherTasks')),
       getDocs(collection(db, 'teacherNotes')),
       getDocs(collection(db, 'lessonSummaries')),
+      getDocs(collection(db, 'lessonVideos')),
     ]);
 
     let students = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
@@ -2202,6 +2267,18 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       }
     }
 
+    let lessonVideos = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
+    if (lessonVideosSnap.status === 'fulfilled') {
+      const items = lessonVideosSnap.value.docs.map((item) => ({
+        id: item.id,
+        ...item.data(),
+      })) as LessonVideoProject[];
+      if (items.length > 0 || lessonVideos.length === 0) {
+        lessonVideos = items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        setCachedData(CACHE_KEYS.LESSON_VIDEOS, lessonVideos);
+      }
+    }
+
     notifySubscribers();
 
     return {
@@ -2216,6 +2293,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       teacherTasks,
       teacherNotes,
       lessonSummaries,
+      lessonVideos,
     };
   } catch (err) {
     console.warn('syncAllDataFromFirestore fallback to cache:', err);
@@ -2231,6 +2309,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       teacherTasks: getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []),
       teacherNotes: getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []),
       lessonSummaries: getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []),
+      lessonVideos: getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []),
     };
   }
 }
@@ -2255,6 +2334,7 @@ export function subscribeToRealtimeData(
       teacherTasks: getCachedData<TeacherTask[]>(CACHE_KEYS.TEACHER_TASKS, []),
       teacherNotes: getCachedData<TeacherNote[]>(CACHE_KEYS.TEACHER_NOTES, []),
       lessonSummaries: getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []),
+      lessonVideos: getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []),
     });
   };
   emitCurrent();
@@ -2585,6 +2665,33 @@ export function subscribeToRealtimeData(
       activeUnsubscribers.push(unsubLessonSummaries);
     } catch (e) {
       console.warn('Error setting up lessonSummaries listener:', e);
+    }
+
+    // مستمع مشاريع فيديو الشرح التفاعلي LessonVideos Listener
+    try {
+      const unsubLessonVideos = onSnapshot(
+        collection(db, 'lessonVideos'),
+        (snapshot) => {
+          const firestoreVideos = snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as LessonVideoProject[];
+          const localCached = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
+          if (firestoreVideos.length > 0 || localCached.length === 0) {
+            const sorted = firestoreVideos.sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+            setCachedData(CACHE_KEYS.LESSON_VIDEOS, sorted);
+            notifySubscribers();
+          }
+        },
+        (err) => {
+          console.warn('Realtime lessonVideos listener warning:', err.message);
+        }
+      );
+      activeUnsubscribers.push(unsubLessonVideos);
+    } catch (e) {
+      console.warn('Error setting up lessonVideos listener:', e);
     }
   };
 

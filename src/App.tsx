@@ -24,6 +24,7 @@ import {
   BellRing,
   Kanban,
   BookOpen,
+  Video,
 } from 'lucide-react';
 
 import {
@@ -40,6 +41,7 @@ import {
   TeacherTask,
   TeacherNote,
   LessonSummaryData,
+  LessonVideoProject,
 } from './types';
 
 import {
@@ -93,6 +95,8 @@ import {
   deleteTeacherNote,
   saveLessonSummary,
   deleteLessonSummary,
+  saveLessonVideo,
+  deleteLessonVideo,
   seedSampleData,
   clearAllData,
   DEFAULT_SETTINGS,
@@ -121,6 +125,7 @@ import { SettingsView } from './components/SettingsView';
 import { OvertimeView } from './components/OvertimeView';
 import { TeacherWorkspaceView } from './components/TeacherWorkspaceView';
 import { LessonSummariesView } from './components/LessonSummariesView';
+import { LessonVideoView } from './components/LessonVideoView';
 import HeshamExamApp from './hesham-exam/App';
 
 /* =========================================================
@@ -172,6 +177,7 @@ type ViewMode =
   | 'structures'
   | 'exam-generator'
   | 'lesson-summaries'
+  | 'lesson-video'
   | 'scoring'
   | 'reports'
   | 'overtime'
@@ -241,6 +247,9 @@ export default function App() {
 
   const [lessonSummaries, setLessonSummaries] =
     useState<LessonSummaryData[]>([]);
+
+  const [lessonVideos, setLessonVideos] =
+    useState<LessonVideoProject[]>([]);
 
   const [isWorkspaceDirty, setIsWorkspaceDirty] =
     useState(false);
@@ -995,6 +1004,7 @@ export default function App() {
           setTeacherTasks(data.teacherTasks || []);
           setTeacherNotes(data.teacherNotes || []);
           setLessonSummaries(data.lessonSummaries || []);
+          setLessonVideos(data.lessonVideos || []);
           setLoading(false);
         });
 
@@ -1011,7 +1021,8 @@ export default function App() {
               (fresh.overtimeMonthlyConfigs && fresh.overtimeMonthlyConfigs.length > 0) ||
               (fresh.teacherTasks && fresh.teacherTasks.length > 0) ||
               (fresh.teacherNotes && fresh.teacherNotes.length > 0) ||
-              (fresh.lessonSummaries && fresh.lessonSummaries.length > 0)
+              (fresh.lessonSummaries && fresh.lessonSummaries.length > 0) ||
+              (fresh.lessonVideos && fresh.lessonVideos.length > 0)
             ) {
               setStudents(fresh.students);
               setExams(fresh.exams);
@@ -1024,6 +1035,7 @@ export default function App() {
               setTeacherTasks(fresh.teacherTasks || []);
               setTeacherNotes(fresh.teacherNotes || []);
               setLessonSummaries(fresh.lessonSummaries || []);
+              setLessonVideos(fresh.lessonVideos || []);
             }
           })
           .catch((err) => {
@@ -2311,6 +2323,7 @@ export default function App() {
       setTeacherTasks(freshData.teacherTasks || []);
       setTeacherNotes(freshData.teacherNotes || []);
       setLessonSummaries(freshData.lessonSummaries || []);
+      setLessonVideos(freshData.lessonVideos || []);
 
       // Also refresh service worker caches if present
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -2351,6 +2364,7 @@ export default function App() {
       structures: tr('قسم الهياكل ومتابعة حل الأسئلة ونسب الصحة', 'Structures & Progress Tracking'),
       'exam-generator': tr('منصة صناعة وتوليد الامتحانات الذكية (Hesham-Exam)', 'Smart Exam Generator (Hesham-Exam)'),
       'lesson-summaries': tr('ملخصات الدروس PDF', 'Lesson Summaries PDF Studio'),
+      'lesson-video': tr('فيديو الشرح التفاعلي', 'Interactive Motion Video Studio'),
       reports: tr('التقارير الأكاديمية والرسوم البيانية', 'Academic Reports & Analytics'),
       overtime: tr('قسم المالية وحساب الأوفر تايم', 'Finance & Overtime'),
       workspace: tr('مساحة عمل المعلم', 'Teacher Workspace'),
@@ -2583,6 +2597,12 @@ export default function App() {
       badge: lessonSummaries.length || null,
     },
     {
+      id: 'lesson-video',
+      label: tr('فيديو الشرح التفاعلي', 'Motion Video Studio'),
+      icon: Video,
+      badge: lessonVideos.length || null,
+    },
+    {
       id: 'scoring',
       label: tr('رصد النتائج', 'Score Entry'),
       icon: CheckSquare,
@@ -2676,7 +2696,7 @@ export default function App() {
       />
 
       {/* =================================================
-          UNIFIED PLATFORM SWITCHER BAR (3 Sections)
+          UNIFIED PLATFORM SWITCHER BAR (4 Sections)
           ================================================= */}
       <div className="bg-slate-900 dark:bg-slate-950 text-white border-b border-amber-500/30 px-2.5 sm:px-4 lg:px-6 py-1.5 z-50">
         <div className="w-full max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -2684,12 +2704,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (currentView === 'exam-generator' || currentView === 'lesson-summaries') {
+                if (
+                  currentView === 'exam-generator' ||
+                  currentView === 'lesson-summaries' ||
+                  currentView === 'lesson-video'
+                ) {
                   navigateTo('dashboard');
                 }
               }}
               className={`px-2.5 sm:px-3.5 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                currentView !== 'exam-generator' && currentView !== 'lesson-summaries'
+                currentView !== 'exam-generator' &&
+                currentView !== 'lesson-summaries' &&
+                currentView !== 'lesson-video'
                   ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm shadow-amber-500/30'
                   : 'bg-slate-800/80 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700'
               }`}
@@ -2734,13 +2760,37 @@ export default function App() {
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('lesson-video')}
+              className={`px-2.5 sm:px-3.5 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                currentView === 'lesson-video'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm shadow-amber-500/30'
+                  : 'bg-slate-800/80 text-sky-300 hover:text-sky-200 hover:bg-slate-800 border border-sky-500/30'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>{tr('فيديو الشرح', 'Video Studio')}</span>
+              {lessonVideos.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                    currentView === 'lesson-video'
+                      ? 'bg-slate-950/20 text-slate-950'
+                      : 'bg-sky-500/20 text-sky-200'
+                  }`}
+                >
+                  {lessonVideos.length}
+                </span>
+              )}
+            </button>
           </div>
 
           <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 font-bold">
             <span>
               {tr(
-                'المنصة الموحدة للمستر محمد هشام (التسجيل • الامتحانات • الملخصات)',
-                'Mr. Mohamed Hesham Unified Platform (Records • Exams • Summaries)'
+                'المنصة الموحدة للمستر محمد هشام (التسجيل • الامتحانات • الملخصات • فيديو الشرح)',
+                'Mr. Mohamed Hesham Unified Platform (Records • Exams • Summaries • Video)'
               )}
             </span>
           </div>
@@ -3634,6 +3684,19 @@ export default function App() {
             />
           )}
 
+          {currentView === 'lesson-video' && (
+            <LessonVideoView
+              teacherName={settings.teacherName}
+              savedVideos={lessonVideos}
+              savedSummaries={lessonSummaries}
+              onSaveVideo={saveLessonVideo}
+              onDeleteVideo={deleteLessonVideo}
+              onToast={(type, message) =>
+                addToast(message, type === 'warning' ? 'info' : type)
+              }
+            />
+          )}
+
           {currentView ===
             'settings' && (
             <SettingsView
@@ -3912,6 +3975,7 @@ export default function App() {
           { id: 'structures', label: tr('الهياكل', 'Structures'), icon: Layers, badge: structures.length },
           { id: 'exam-generator', label: tr('مولد امتحان', 'Exam AI'), icon: Sparkles },
           { id: 'lesson-summaries', label: tr('ملخصات PDF', 'PDF Notes'), icon: BookOpen, badge: lessonSummaries.length || undefined },
+          { id: 'lesson-video', label: tr('فيديو الشرح', 'Video'), icon: Video, badge: lessonVideos.length || undefined },
           { id: 'reports', label: tr('التقارير', 'Reports'), icon: BarChart3 },
           {
             id: 'overtime',
