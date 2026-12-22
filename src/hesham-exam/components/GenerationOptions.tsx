@@ -1,6 +1,8 @@
 import React from "react";
 import { Sparkles, CheckCircle, Wand2, Sliders, AlertCircle, RefreshCw, FileText, Lightbulb, ChevronDown } from "lucide-react";
 import { GenerationMode } from "../types";
+import { ExamBrandingBar } from "./ExamBrandingBar";
+import { ExamBrandingConfig } from "../utils/examBranding";
 
 interface GenerationOptionsProps {
   examTitle: string;
@@ -21,6 +23,8 @@ interface GenerationOptionsProps {
   isGenerating: boolean;
   canGenerate: boolean;
   generationStep: string;
+  branding: ExamBrandingConfig;
+  onBrandingChange: (next: ExamBrandingConfig) => void;
 }
 
 export const GenerationOptions: React.FC<GenerationOptionsProps> = ({
@@ -42,6 +46,8 @@ export const GenerationOptions: React.FC<GenerationOptionsProps> = ({
   isGenerating,
   canGenerate,
   generationStep,
+  branding,
+  onBrandingChange,
 }) => {
   return (
     <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-5">
@@ -283,6 +289,9 @@ export const GenerationOptions: React.FC<GenerationOptionsProps> = ({
         </div>
 
       </div>
+
+      {/* Training Center & Teacher Logo Branding Controls */}
+      <ExamBrandingBar branding={branding} onChange={onBrandingChange} />
 
       {/* Action Bar */}
       <div className="pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-3">

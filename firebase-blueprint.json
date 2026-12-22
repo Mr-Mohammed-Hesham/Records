@@ -251,6 +251,24 @@
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "generatedExams": {
+      "title": "Generated Interactive Exams (الامتحانات التفاعلية المولدة)",
+      "description": "AI-generated standalone HTML interactive exams created in Hesham Exam studio",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "generatedCode": { "type": "string" },
+        "summary": { "type": "string" },
+        "detectedLanguage": { "type": "string" },
+        "extractedQuestions": { "type": "array" },
+        "createdAtIso": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "creatorUid": { "type": "string" },
+        "creatorEmail": { "type": "string" },
+        "questionsCount": { "type": "number" },
+        "generationMode": { "type": "string" }
+      }
     }
   }
 }

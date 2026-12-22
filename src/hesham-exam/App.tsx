@@ -38,6 +38,12 @@ import {
   deleteExamFromFirestore,
   getLocalSavedExams,
 } from "./services/examStorage";
+import {
+  ExamBrandingConfig,
+  loadExamBranding,
+  saveExamBranding,
+  applyBrandingToExamHtml,
+} from "./utils/examBranding";
 
 interface HeshamExamAppProps {
   onBackToRecords?: () => void;
@@ -139,6 +145,26 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
   const [history, setHistory] = useState<GenerationHistoryItem[]>(() => {
     return getLocalSavedExams();
   });
+
+  // ============================================================
+  // EXAM BRANDING (TRAINING CENTER LOGO & OPTIONAL TEACHER LOGO)
+  // ============================================================
+  const [branding, setBranding] = useState<ExamBrandingConfig>(() => loadExamBranding());
+
+  useEffect(() => {
+    saveExamBranding(branding);
+  }, [branding]);
+
+  const handleBrandingChange = (next: ExamBrandingConfig) => {
+    setBranding(next);
+    setCurrentResult((prev) => {
+      if (!prev || !prev.generatedCode) return prev;
+      return {
+        ...prev,
+        generatedCode: applyBrandingToExamHtml(prev.generatedCode, next),
+      };
+    });
+  };
 
   // ============================================================
   // PWA DIRECT INSTALLATION (NO EXTRA POPUPS)
@@ -402,43 +428,145 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
           );
         }
       } else {
-        // 3. Primary Full-Stack AI Engine (/api/generate-exam-code) with optional client Gemini fallback
+        // 3. Primary Full-Stack AI Engine: timeout-proof async job (/start + /status polling)
         try {
-          const endpoint = API_ROUTES.generateExamCode();
-          const response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              ...payload,
-              apiKey: apiKey || undefined,
-            }),
+          const requestBody = JSON.stringify({
+            ...payload,
+            apiKey: apiKey || undefined,
           });
 
-          const contentType = response.headers.get("content-type") || "";
-          let data: any = null;
+          const startEndpoint = API_ROUTES.generateExamCodeStart();
+          let startRes: Response | null = null;
+          let lastStartErr: any = null;
 
-          if (contentType.includes("application/json")) {
-            data = await response.json();
-          } else {
+          // Retry transient network blip once on start
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              startRes = await fetch(startEndpoint, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: requestBody,
+              });
+              break;
+            } catch (e: any) {
+              lastStartErr = e;
+              if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 900));
+              }
+            }
+          }
+
+          if (!startRes) {
+            throw lastStartErr || new Error("تعذر الاتصال بالخادم.");
+          }
+
+          if (startRes.status === 404) {
+            // Legacy fallback if connected to a custom external backend without /start
+            const response = await fetch(API_ROUTES.generateExamCode(), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: requestBody,
+            });
             const textResp = await response.text();
+            let data: any = null;
             try {
               data = JSON.parse(textResp);
             } catch {
               throw new Error(`استجاب الخادم برد غير متوقع (${response.status})`);
             }
-          }
+            if (!response.ok || !data?.success) {
+              throw new Error(data?.error || "فشل استخراج ومحاكاة الأسئلة من المواد المرفوعة.");
+            }
+            res = {
+              ...data.data,
+              generatedAt: new Date().toISOString(),
+              generationMode,
+            };
+          } else {
+            const startText = await startRes.text();
+            let startData: any = null;
+            try {
+              startData = JSON.parse(startText);
+            } catch {
+              throw new Error(`استجاب الخادم برد غير متوقع (${startRes.status})`);
+            }
 
-          if (!response.ok || !data.success) {
-            throw new Error(data?.error || "فشل استخراج ومحاكاة الأسئلة من المواد المرفوعة عبر محرك الذكاء الاصطناعي.");
-          }
+            if (!startRes.ok || !startData?.success || !startData?.jobId) {
+              throw new Error(
+                startData?.error || "فشل بدء معالجة الامتحان عبر محرك الذكاء الاصطناعي."
+              );
+            }
 
-          res = {
-            ...data.data,
-            generatedAt: new Date().toISOString(),
-            generationMode,
-          };
+            const statusEndpoint = API_ROUTES.generateExamCodeStatus(startData.jobId);
+            const maxWaitMs = 4 * 60 * 1000;
+            const startedAt = Date.now();
+            let transientFailures = 0;
+
+            while (Date.now() - startedAt < maxWaitMs) {
+              await new Promise((r) => setTimeout(r, 1500));
+
+              let pollRes: Response;
+              try {
+                pollRes = await fetch(statusEndpoint, { method: "GET", cache: "no-store" });
+                transientFailures = 0;
+              } catch (pollErr) {
+                transientFailures += 1;
+                if (transientFailures >= 5) {
+                  throw pollErr;
+                }
+                continue;
+              }
+
+              const pollText = await pollRes.text();
+              let pollData: any = null;
+              try {
+                pollData = JSON.parse(pollText);
+              } catch {
+                transientFailures += 1;
+                if (transientFailures >= 5) {
+                  throw new Error(`استجاب الخادم برد غير متوقع (${pollRes.status})`);
+                }
+                continue;
+              }
+
+              if (!pollRes.ok && pollRes.status !== 202) {
+                throw new Error(
+                  pollData?.error || "انقطعت متابعة توليد الامتحان. يرجى إعادة المحاولة."
+                );
+              }
+
+              if (pollData.stage === "analyzing") {
+                setGenerationStep("جاري قراءة واستخراج الأفكار والقوانين من الملفات والصور...");
+              } else if (pollData.stage === "generating") {
+                setGenerationStep("جاري صياغة الأسئلة المحاكية والخيارات والرسومات البيانية...");
+              } else if (pollData.stage === "finalizing") {
+                setGenerationStep("جاري تجميع واجهة الامتحان التفاعلية والمؤقت والتصحيح الآلي...");
+              }
+
+              if (pollData.status === "done" && pollData.data) {
+                res = {
+                  ...pollData.data,
+                  generatedAt: new Date().toISOString(),
+                  generationMode,
+                };
+                break;
+              }
+
+              if (pollData.status === "error") {
+                throw new Error(
+                  pollData.error || "فشل استخراج ومحاكاة الأسئلة من المواد المرفوعة."
+                );
+              }
+            }
+
+            if (!res) {
+              throw new Error(
+                "استغرق توليد الامتحان وقتاً أطول من المتوقع. يرجى تقليل عدد الأسئلة أو حجم الملفات والمحاولة مجدداً."
+              );
+            }
+          }
         } catch (fetchError: any) {
           if (apiKey) {
             res = await generateExamWithClientGemini({
@@ -453,6 +581,12 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
               difficulty,
             });
           } else {
+            const rawMsg = String(fetchError?.message || "");
+            if (rawMsg.toLowerCase().includes("failed to fetch") || fetchError?.name === "TypeError") {
+              throw new Error(
+                "تعذر الاتصال بخادم توليد الامتحان حالياً. يرجى التأكد من اتصال الإنترنت أو تقليل حجم الصور/الملفات ثم إعادة المحاولة."
+              );
+            }
             throw fetchError;
           }
         }
@@ -462,6 +596,11 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
         throw new Error("تعذر توليد بيانات الامتحان. يرجى إعادة المحاولة.");
       }
 
+      const brandedResult: ExamGenerationResult = {
+        ...res,
+        generatedCode: applyBrandingToExamHtml(res.generatedCode || "", branding),
+      };
+      res = brandedResult;
       setCurrentResult(res);
 
       // ========================================================
@@ -544,7 +683,10 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
   const handleSelectHistoryItem = (
     item: GenerationHistoryItem
   ) => {
-    setCurrentResult(item.result);
+    setCurrentResult({
+      ...item.result,
+      generatedCode: applyBrandingToExamHtml(item.result?.generatedCode || "", branding),
+    });
 
     setTimeout(() => {
       document
@@ -876,6 +1018,8 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
           isGenerating={isGenerating}
           canGenerate={canGenerate}
           generationStep={generationStep}
+          branding={branding}
+          onBrandingChange={handleBrandingChange}
         />
 
         {/* Result */}
@@ -884,6 +1028,8 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
             <ResultViewer 
               result={currentResult} 
               onUpdateResult={(updated) => setCurrentResult(updated)}
+              branding={branding}
+              onBrandingChange={handleBrandingChange}
             />
           </div>
         )}

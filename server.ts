@@ -765,6 +765,9 @@ function hydrateExamCodeWithQuestions({
     }
   }
 
+  // Ensure no hardcoded teacher photo appears in newly generated exams by default
+  code = code.replace(/<img[^>]*teacher-logo\.jpg[^>]*>/gi, "");
+
   return code;
 }
 
@@ -783,47 +786,65 @@ app.get(
   }
 );
 
-// Main endpoint: Generate exam code from image(s) + template code
-app.post(
-  [
-    "/api/generate-exam-code",
-    "/api/generate-exam-code/",
-    "/Records/api/generate-exam-code",
-    "/Records/api/generate-exam-code/",
-    "/Hesham-Exam/api/generate-exam-code",
-    "/Hesham-Exam/api/generate-exam-code/",
-  ],
-  async (req, res) => {
+// Async job store for timeout-proof exam code generation (prevents proxy "Failed to fetch" drops)
+interface ExamCodeJob {
+  id: string;
+  status: "running" | "done" | "error";
+  stage: "analyzing" | "generating" | "finalizing" | "done" | "error";
+  data?: any;
+  error?: string;
+  statusCode?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+const examCodeJobs = new Map<string, ExamCodeJob>();
+
+function pruneOldExamJobs() {
+  const cutoff = Date.now() - 20 * 60 * 1000;
+  for (const [id, job] of examCodeJobs.entries()) {
+    if (job.updatedAt < cutoff) {
+      examCodeJobs.delete(id);
+    }
+  }
+}
+
+async function generateExamCodePayload(
+  body: any,
+  authHeader?: string,
+  onStage?: (stage: "analyzing" | "generating" | "finalizing") => void
+): Promise<{ ok: true; data: any } | { ok: false; status: number; error: string }> {
   try {
     const {
       images = [], // array of { mimeType: string, data: string (base64) }
       examText = "", // Direct text or questions provided by teacher
       templateCode, // the old template code
-      templateType = "html",
       instructions = "",
       solveQuestions = true,
       examTitle = "",
-      generationMode = "exact_extract", // "exact_extract" (default: المرجع هو الصورة والتنسيق مقتبس من الكود) | "generate_new_similar"
+      generationMode = "exact_extract", // "exact_extract" | "generate_new_similar"
       questionCount = 7,
       durationMinutes = 30,
       difficulty = "same",
-    } = req.body;
+    } = body || {};
 
     const hasImages = Array.isArray(images) && images.length > 0;
     const hasText = typeof examText === "string" && examText.trim().length > 0;
 
     if (!hasImages && !hasText) {
-      return res.status(400).json({
-        success: false,
+      return {
+        ok: false,
+        status: 400,
         error: "الرجاء رفع صورة أو ملف الامتحان أو كتابة نص الامتحان والأسئلة (Please provide at least one image, document, or exam text).",
-      });
+      };
     }
+
+    onStage?.("analyzing");
 
     const effectiveTemplate = (templateCode && typeof templateCode === "string" && templateCode.trim())
       ? templateCode
       : (CODE_TEMPLATES[0]?.code || "");
 
-    const userApiKey = (req.body.apiKey as string)?.trim() || (req.headers.authorization?.replace(/^Bearer\s+/i, ""))?.trim() || "";
+    const userApiKey = (body?.apiKey as string)?.trim() || (authHeader?.replace(/^Bearer\s+/i, ""))?.trim() || "";
     const ai = getGeminiClient(userApiKey);
 
     // Prepare contents: image and document parts + user provided text
@@ -970,6 +991,7 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
     let lastError: any = null;
     let response: any = null;
 
+    onStage?.("generating");
     for (const modelName of modelsToTry) {
       try {
         console.log(`[Hesham Exam AI] Analyzing image/file with model: ${modelName}...`);
@@ -1100,13 +1122,16 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
     }
 
     if (!parsedData || !parsedData.extractedQuestions || parsedData.extractedQuestions.length === 0) {
-      return res.status(422).json({
-        success: false,
+      return {
+        ok: false,
+        status: 422,
         error: lastError?.message
           ? `تعذر تحليل الملف/الصورة عبر الذكاء الاصطناعي (${lastError.message}). يرجى المحاولة مرة أخرى أو التأكد من وضوح الصورة/النص، حيث يمنع النظام توليد أي أسئلة جاهزة من خارج المرفقات.`
           : "تعذر استخراج أو محاكاة الأسئلة من المرفقات. يرجى التأكد من وضوح الصورة أو الملف أو النص المرفق والمحاولة مجدداً.",
-      });
+      };
     }
+
+    onStage?.("finalizing");
 
     parsedData.generationMode = generationMode;
 
@@ -1149,18 +1174,143 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
       parsedData.summary = `تم بنجاح توليد امتحان محاكٍ كامل (${normalizedQuestions.length} أسئلة) لـ "${finalMeta.title}" (${finalMeta.subheading}) بناءً على المواد والملاحظات المقدمة.`;
     }
 
-    res.json({
-      success: true,
-      data: parsedData,
-    });
+    return { ok: true, data: parsedData };
   } catch (err: any) {
     console.error("Error generating exam code:", err);
-    res.status(500).json({
-      success: false,
+    return {
+      ok: false,
+      status: 500,
       error: err?.message || "حدث خطأ أثناء معالجة الصورة وتوليد كود الامتحان.",
+    };
+  }
+}
+
+// Fast async job start endpoint for Hesham Exam (prevents proxy timeouts / "Failed to fetch")
+app.post(
+  [
+    "/api/generate-exam-code/start",
+    "/api/generate-exam-code/start/",
+    "/Records/api/generate-exam-code/start",
+    "/Records/api/generate-exam-code/start/",
+    "/Hesham-Exam/api/generate-exam-code/start",
+    "/Hesham-Exam/api/generate-exam-code/start/",
+  ],
+  (req, res) => {
+    pruneOldExamJobs();
+    const body = req.body || {};
+    const hasImages = Array.isArray(body.images) && body.images.length > 0;
+    const hasText = typeof body.examText === "string" && body.examText.trim().length > 0;
+
+    if (!hasImages && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error: "الرجاء رفع صورة أو ملف الامتحان أو كتابة نص الامتحان والأسئلة (Please provide at least one image, document, or exam text).",
+      });
+    }
+
+    const jobId = `exj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job: ExamCodeJob = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now,
+    };
+    examCodeJobs.set(jobId, job);
+
+    generateExamCodePayload(body, req.headers.authorization, (stage) => {
+      const current = examCodeJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    })
+      .then((result) => {
+        const current = examCodeJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        if (result.ok) {
+          current.status = "done";
+          current.stage = "done";
+          current.data = result.data;
+        } else {
+          const failure = result as { ok: false; status: number; error: string };
+          current.status = "error";
+          current.stage = "error";
+          current.error = failure.error;
+          current.statusCode = failure.status;
+        }
+      })
+      .catch((err: any) => {
+        console.error("Error in background exam generation job:", err);
+        const current = examCodeJobs.get(jobId);
+        if (!current) return;
+        current.updatedAt = Date.now();
+        current.status = "error";
+        current.stage = "error";
+        current.statusCode = 500;
+        current.error = err?.message || "حدث خطأ غير متوقع أثناء توليد الامتحان.";
+      });
+
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing",
     });
   }
-});
+);
+
+// Fast async job status polling endpoint for Hesham Exam
+app.get(
+  [
+    "/api/generate-exam-code/status/:jobId",
+    "/api/generate-exam-code/status/:jobId/",
+    "/Records/api/generate-exam-code/status/:jobId",
+    "/Records/api/generate-exam-code/status/:jobId/",
+    "/Hesham-Exam/api/generate-exam-code/status/:jobId",
+    "/Hesham-Exam/api/generate-exam-code/status/:jobId/",
+  ],
+  (req, res) => {
+    pruneOldExamJobs();
+    const job = examCodeJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "لم يتم العثور على طلب توليد الامتحان أو انتهت صلاحيته. يرجى المحاولة مرة أخرى.",
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : undefined,
+      error: job.status === "error" ? job.error : undefined,
+    });
+  }
+);
+
+// Main synchronous endpoint kept for backward compatibility
+app.post(
+  [
+    "/api/generate-exam-code",
+    "/api/generate-exam-code/",
+    "/Records/api/generate-exam-code",
+    "/Records/api/generate-exam-code/",
+    "/Hesham-Exam/api/generate-exam-code",
+    "/Hesham-Exam/api/generate-exam-code/",
+  ],
+  async (req, res) => {
+    const result = await generateExamCodePayload(req.body, req.headers.authorization);
+    if (result.ok) {
+      return res.json({ success: true, data: result.data });
+    }
+    const failure = result as { ok: false; status: number; error: string };
+    return res.status(failure.status).json({ success: false, error: failure.error });
+  }
+);
 
 // Async job store for timeout-proof lesson summary generation (survives proxy idle timeouts)
 interface LessonSummaryJob {

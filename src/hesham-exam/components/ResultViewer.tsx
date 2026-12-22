@@ -32,15 +32,21 @@ import {
 import { ExamGenerationResult } from "../types";
 import { PublishModal } from "./PublishModal";
 import { downloadExamZip, validateExamCode } from "../services/examPublisher";
+import { ExamBrandingBar } from "./ExamBrandingBar";
+import { ExamBrandingConfig } from "../utils/examBranding";
 
 interface ResultViewerProps {
   result: ExamGenerationResult;
   onUpdateResult?: (updatedResult: ExamGenerationResult) => void;
+  branding?: ExamBrandingConfig;
+  onBrandingChange?: (next: ExamBrandingConfig) => void;
 }
 
 export const ResultViewer: React.FC<ResultViewerProps> = ({
   result,
   onUpdateResult,
+  branding,
+  onBrandingChange,
 }) => {
   const [activeTab, setActiveTab] = useState<"preview" | "questions" | "code">("preview");
   const [copied, setCopied] = useState(false);
@@ -359,10 +365,20 @@ export const ResultViewer: React.FC<ResultViewerProps> = ({
 
       {/* Tab 1: Live Sandbox Preview */}
       {activeTab === "preview" && isWebCode && (
-        <div className="p-4 bg-slate-950">
-          
+        <div className="p-3 sm:p-4 bg-slate-950 space-y-3">
+          {branding && onBrandingChange && (
+            <ExamBrandingBar
+              branding={branding}
+              onChange={(next) => {
+                onBrandingChange(next);
+                setPreviewKey((k) => k + 1);
+              }}
+              compact
+            />
+          )}
+
           {/* Sandbox Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-900 border border-slate-800 rounded-xl mb-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-xs">
             <div className="flex items-center gap-2">
               <span className="text-slate-400">حجم شاشة العرض:</span>
               <button

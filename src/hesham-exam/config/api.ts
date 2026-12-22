@@ -125,12 +125,40 @@ export function getApiBaseUrl(): string {
   return "";
 }
 
+function getLocalApiPrefix(): string {
+  const base = (import.meta.env.BASE_URL || "/").toString();
+  return base.endsWith("/Records/") ? "/Records" : "";
+}
+
 export const API_ROUTES = {
   shouldUseClientEngineDirectly: (): boolean => {
     const customUrl = getCustomBackendUrl();
     const envUrl = getApiBaseUrl();
     // On external sites without a working backend API, use client/direct engine
     return (isRunningOnGitHubPages() || isExternalOrigin()) && !customUrl && !envUrl;
+  },
+  generateExamCodeStart: () => {
+    const customUrl = getCustomBackendUrl();
+    if (customUrl) {
+      return `${customUrl}/api/generate-exam-code/start`;
+    }
+    const envUrl = getApiBaseUrl();
+    if (envUrl) {
+      return `${envUrl}/api/generate-exam-code/start`;
+    }
+    return `${getLocalApiPrefix()}/api/generate-exam-code/start`;
+  },
+  generateExamCodeStatus: (jobId: string) => {
+    const safeId = encodeURIComponent(jobId);
+    const customUrl = getCustomBackendUrl();
+    if (customUrl) {
+      return `${customUrl}/api/generate-exam-code/status/${safeId}`;
+    }
+    const envUrl = getApiBaseUrl();
+    if (envUrl) {
+      return `${envUrl}/api/generate-exam-code/status/${safeId}`;
+    }
+    return `${getLocalApiPrefix()}/api/generate-exam-code/status/${safeId}`;
   },
   generateExamCode: () => {
     const customUrl = getCustomBackendUrl();
@@ -141,7 +169,7 @@ export const API_ROUTES = {
     if (envUrl) {
       return `${envUrl}/api/generate-exam-code`;
     }
-    return "/api/generate-exam-code";
+    return `${getLocalApiPrefix()}/api/generate-exam-code`;
   },
   health: () => {
     const customUrl = getCustomBackendUrl();
@@ -152,6 +180,6 @@ export const API_ROUTES = {
     if (envUrl) {
       return `${envUrl}/api/health`;
     }
-    return "/api/health";
+    return `${getLocalApiPrefix()}/api/health`;
   },
 };

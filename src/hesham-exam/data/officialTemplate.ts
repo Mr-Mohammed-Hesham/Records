@@ -156,9 +156,9 @@ export const OFFICIAL_HESHAM_EXAM_TEMPLATE = `<!DOCTYPE html>
 
     <!-- 📝 عناوين الامتحان والوصف المعتمد لمادتي الفيزياء والرياضيات -->
     <header class="max-w-4xl mx-auto bg-white p-6 rounded-2xl shadow-lg mb-8 border-4 border-teal-400">
-        <div id="exam-logo-box" class="flex justify-center mb-3">
-            <img src="/teacher-logo.jpg" alt="شعار الهوية" class="h-16 w-24 object-cover rounded-xl border border-teal-300 shadow-sm" onerror="if(!this.src.endsWith('/teacher-logo.jpg'))this.src='/teacher-logo.jpg'">
-        </div>
+        <!-- exam-logo-box-start -->
+        <div id="exam-logo-box" class="hidden flex-wrap items-center justify-center gap-4 sm:gap-6 mb-4"></div>
+        <!-- exam-logo-box-end -->
         <div class="text-center">
             <h1 class="text-2xl md:text-3xl font-bold text-gray-900 mb-2" data-ar="📐 امتحان الفيزياء والرياضيات التفاعلي المتكامل" data-en="📐 Interactive Physics & Mathematics Integrated Exam">📐 امتحان الفيزياء والرياضيات التفاعلي المتكامل</h1>
             <h2 class="text-lg text-teal-600 font-semibold" data-ar="الصف الثاني عشر / المرحلة الثانوية - فيزياء ورياضيات" data-en="Grade 12 / Secondary - Physics & Mathematics">الصف الثاني عشر / المرحلة الثانوية - فيزياء ورياضيات</h2>

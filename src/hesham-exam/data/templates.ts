@@ -105,9 +105,9 @@ export const CODE_TEMPLATES: CodeTemplatePreset[] = [
 
     <!-- Main Header Card -->
     <div class="bg-white teal-border-card p-6 md:p-8 mb-8 text-center">
-      <div id="exam-logo-box" class="flex justify-center mb-3">
-        <img src="/teacher-logo.jpg" alt="شعار الهوية" class="h-16 w-24 object-cover rounded-xl border border-teal-300 shadow-sm" onerror="if(!this.src.endsWith('/teacher-logo.jpg'))this.src='/teacher-logo.jpg'">
-      </div>
+      <!-- exam-logo-box-start -->
+      <div id="exam-logo-box" class="hidden flex-wrap items-center justify-center gap-4 sm:gap-6 mb-4"></div>
+      <!-- exam-logo-box-end -->
       <div class="flex items-center justify-center gap-2 mb-2">
         <span class="text-amber-500 text-2xl font-black">⚡</span>
         <h1 id="exam-title-display" class="text-2xl md:text-3xl font-black text-slate-800">

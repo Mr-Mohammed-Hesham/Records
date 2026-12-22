@@ -6,6 +6,7 @@ import {
   onSnapshot,
   query,
   orderBy,
+  limit,
   serverTimestamp,
   Unsubscribe,
 } from "firebase/firestore";
@@ -29,7 +30,7 @@ export interface FirestoreExamDoc {
   generationMode?: string;
 }
 
-const EXAMS_COLLECTION = "exams";
+const EXAMS_COLLECTION = "generatedExams";
 const LOCAL_STORAGE_EXAMS_KEY = "hesham_exam_local_exams_cache_v1";
 
 /**
@@ -161,8 +162,8 @@ export function subscribeToExams(
     onUpdate(localCached);
   }
 
-  // Query all exams ordered by newest first
-  const q = query(collection(db, EXAMS_COLLECTION), orderBy("timestamp", "desc"));
+  // Query recent generated exams ordered by newest first (bounded for quota efficiency)
+  const q = query(collection(db, EXAMS_COLLECTION), orderBy("timestamp", "desc"), limit(100));
 
   return onSnapshot(
     q,

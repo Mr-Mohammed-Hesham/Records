@@ -61,6 +61,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Generated Interactive Exams (Hesham Exam Studio) - الامتحانات التفاعلية المولدة
+    match /generatedExams/{examId} {
+      allow read, write: if true;
+    }
+
     // Connection Test
     match /test/{testId} {
       allow read, write: if true;
