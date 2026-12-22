@@ -1,34 +1,113 @@
-export interface ExamBrandingConfig {
-  centerLogoDataUrl?: string;
-  teacherLogoDataUrl?: string;
-  centerName?: string;
-  showCenterLogo: boolean;
-  showTeacherLogo: boolean;
+export interface SavedCustomExamLogo {
+  id: string;
+  label: string;
+  dataUrl: string;
+  active: boolean;
 }
 
-const BRANDING_STORAGE_KEY = "hesham_exam_branding_v1";
+export interface ExamBrandingConfig {
+  // Built-in ready logos (always available with 1 click, no re-upload needed)
+  useBuiltinCenterLogo: boolean;
+  useBuiltinTeacherLogo: boolean;
+  // Optional custom logos uploaded from device (saved permanently in localStorage)
+  customLogos: SavedCustomExamLogo[];
+  // Optional center name text
+  centerName?: string;
+}
+
+const BRANDING_STORAGE_KEY = "hesham_exam_branding_v2";
+const LEGACY_BRANDING_STORAGE_KEY = "hesham_exam_branding_v1";
+
+export function getBuiltinLogoUrls(): { center: string; teacher: string } {
+  const baseRaw = (import.meta.env.BASE_URL || "/").toString();
+  const base = baseRaw.endsWith("/") ? baseRaw : `${baseRaw}/`;
+  return {
+    center: `${base}the-way-institute-logo.svg`,
+    teacher: `${base}teacher-logo.jpg`,
+  };
+}
 
 export const DEFAULT_EXAM_BRANDING: ExamBrandingConfig = {
-  centerLogoDataUrl: "",
-  teacherLogoDataUrl: "",
+  useBuiltinCenterLogo: false,
+  useBuiltinTeacherLogo: false,
+  customLogos: [],
   centerName: "",
-  showCenterLogo: true,
-  showTeacherLogo: true,
 };
+
+// In-memory cache of inlined built-in logos (so downloaded/printed HTML stays 100% self-contained)
+const builtinDataUrlCache = new Map<string, string>();
+
+export async function preloadBuiltinLogoDataUrl(url: string): Promise<string> {
+  if (!url || typeof window === "undefined") return url;
+  if (builtinDataUrlCache.has(url)) {
+    return builtinDataUrlCache.get(url)!;
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return url;
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || url));
+      reader.onerror = () => resolve(url);
+      reader.readAsDataURL(blob);
+    });
+    builtinDataUrlCache.set(url, dataUrl);
+    return dataUrl;
+  } catch {
+    return url;
+  }
+}
 
 export function loadExamBranding(): ExamBrandingConfig {
   if (typeof window === "undefined") return { ...DEFAULT_EXAM_BRANDING };
   try {
-    const raw = localStorage.getItem(BRANDING_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_EXAM_BRANDING };
-    const parsed = JSON.parse(raw);
-    return {
-      centerLogoDataUrl: typeof parsed?.centerLogoDataUrl === "string" ? parsed.centerLogoDataUrl : "",
-      teacherLogoDataUrl: typeof parsed?.teacherLogoDataUrl === "string" ? parsed.teacherLogoDataUrl : "",
-      centerName: typeof parsed?.centerName === "string" ? parsed.centerName : "",
-      showCenterLogo: parsed?.showCenterLogo !== false,
-      showTeacherLogo: parsed?.showTeacherLogo !== false,
-    };
+    const rawV2 = localStorage.getItem(BRANDING_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
+      const customLogos: SavedCustomExamLogo[] = Array.isArray(parsed?.customLogos)
+        ? parsed.customLogos.filter(
+            (l: any) => l && typeof l.id === "string" && typeof l.dataUrl === "string" && l.dataUrl
+          )
+        : [];
+      return {
+        useBuiltinCenterLogo: Boolean(parsed?.useBuiltinCenterLogo),
+        useBuiltinTeacherLogo: Boolean(parsed?.useBuiltinTeacherLogo),
+        customLogos,
+        centerName: typeof parsed?.centerName === "string" ? parsed.centerName : "",
+      };
+    }
+
+    // One-time seamless migration from v1 uploaded logos so user doesn't lose them
+    const rawV1 = localStorage.getItem(LEGACY_BRANDING_STORAGE_KEY);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1);
+      const migrated: SavedCustomExamLogo[] = [];
+      if (parsed?.centerLogoDataUrl) {
+        migrated.push({
+          id: "migrated_center",
+          label: "لوجو المركز",
+          dataUrl: parsed.centerLogoDataUrl,
+          active: parsed.showCenterLogo !== false,
+        });
+      }
+      if (parsed?.teacherLogoDataUrl) {
+        migrated.push({
+          id: "migrated_teacher",
+          label: "لوجو المعلم",
+          dataUrl: parsed.teacherLogoDataUrl,
+          active: parsed.showTeacherLogo !== false,
+        });
+      }
+      return {
+        useBuiltinCenterLogo: false,
+        useBuiltinTeacherLogo: false,
+        customLogos: migrated,
+        centerName: typeof parsed?.centerName === "string" ? parsed.centerName : "",
+      };
+    }
+
+    return { ...DEFAULT_EXAM_BRANDING };
   } catch {
     return { ...DEFAULT_EXAM_BRANDING };
   }
@@ -105,16 +184,30 @@ function escapeHtmlAttr(str: string): string {
     .replace(/>/g, "&gt;");
 }
 
+function resolveAbsoluteAssetUrl(url: string): string {
+  if (!url) return "";
+  if (builtinDataUrlCache.has(url)) {
+    return builtinDataUrlCache.get(url)!;
+  }
+  if (url.startsWith("data:") || url.startsWith("http://") || url.startsWith("https://")) {
+    return url;
+  }
+  if (typeof window !== "undefined") {
+    return `${window.location.origin}${url.startsWith("/") ? url : `/${url}`}`;
+  }
+  return url;
+}
+
 function buildLogoBoxInnerHtml(branding: ExamBrandingConfig): { innerHtml: string; hasAny: boolean } {
   const parts: string[] = [];
-  const centerUrl = branding.showCenterLogo && branding.centerLogoDataUrl ? branding.centerLogoDataUrl : "";
-  const teacherUrl = branding.showTeacherLogo && branding.teacherLogoDataUrl ? branding.teacherLogoDataUrl : "";
+  const builtins = getBuiltinLogoUrls();
   const cleanCenterName = (branding.centerName || "").trim();
 
-  if (centerUrl) {
+  if (branding.useBuiltinCenterLogo) {
+    const src = resolveAbsoluteAssetUrl(builtins.center);
     parts.push(
       `<div class="flex flex-col items-center gap-1">` +
-        `<img src="${escapeHtmlAttr(centerUrl)}" alt="${escapeHtmlAttr(cleanCenterName || "شعار المركز التدريبي")}" class="h-14 sm:h-16 max-w-[180px] object-contain rounded-lg" />` +
+        `<img src="${escapeHtmlAttr(src)}" alt="${escapeHtmlAttr(cleanCenterName || "شعار المكان")}" class="h-14 sm:h-16 max-w-[200px] object-contain rounded-lg" />` +
         (cleanCenterName
           ? `<span class="text-xs font-bold text-slate-700">${escapeHtmlAttr(cleanCenterName)}</span>`
           : "") +
@@ -126,10 +219,20 @@ function buildLogoBoxInnerHtml(branding: ExamBrandingConfig): { innerHtml: strin
     );
   }
 
-  if (teacherUrl) {
+  for (const logo of branding.customLogos || []) {
+    if (!logo.active || !logo.dataUrl) continue;
     parts.push(
       `<div class="flex flex-col items-center gap-1">` +
-        `<img src="${escapeHtmlAttr(teacherUrl)}" alt="شعار المعلم" class="h-14 sm:h-16 max-w-[180px] object-contain rounded-lg" />` +
+        `<img src="${escapeHtmlAttr(logo.dataUrl)}" alt="${escapeHtmlAttr(logo.label || "شعار مخصص")}" class="h-14 sm:h-16 max-w-[200px] object-contain rounded-lg" />` +
+      `</div>`
+    );
+  }
+
+  if (branding.useBuiltinTeacherLogo) {
+    const src = resolveAbsoluteAssetUrl(builtins.teacher);
+    parts.push(
+      `<div class="flex flex-col items-center gap-1">` +
+        `<img src="${escapeHtmlAttr(src)}" alt="شعار المعلم" class="h-14 sm:h-16 w-14 sm:w-16 object-cover rounded-xl border border-teal-200 shadow-sm" />` +
       `</div>`
     );
   }
@@ -141,18 +244,22 @@ function buildLogoBoxInnerHtml(branding: ExamBrandingConfig): { innerHtml: strin
 }
 
 /**
- * Strips any legacy hardcoded teacher photo (`teacher-logo.jpg`) from exam HTML
- * and injects the configured training center logo and/or teacher logo cleanly.
+ * Strips any legacy hardcoded teacher-logo.jpg tags from exam HTML
+ * and injects only the logos the teacher explicitly activated (built-in or custom).
  */
 export function applyBrandingToExamHtml(html: string, branding: ExamBrandingConfig): string {
   if (!html || typeof html !== "string") return html;
 
   let updated = html;
 
-  // 1. Remove any legacy hardcoded teacher-logo.jpg <img> tags anywhere inside exam HTML
+  // 1. Remove any legacy hardcoded teacher-logo.jpg <img> tags anywhere outside our marked box
+  updated = updated.replace(
+    /<!--\s*exam-logo-box-start\s*-->[\s\S]*?<!--\s*exam-logo-box-end\s*-->/gi,
+    `<div id="exam-logo-box"></div>`
+  );
   updated = updated.replace(/<img[^>]*teacher-logo\.jpg[^>]*>/gi, "");
 
-  // 2. Build clean branding HTML
+  // 2. Build clean branding HTML from active selections
   const { innerHtml, hasAny } = buildLogoBoxInnerHtml(branding);
   const newBoxClass = hasAny
     ? "flex flex-wrap items-center justify-center gap-4 sm:gap-6 mb-4 pb-3 border-b border-slate-100"
@@ -162,25 +269,14 @@ export function applyBrandingToExamHtml(html: string, branding: ExamBrandingConf
     ? `<div id="exam-logo-box" class="${newBoxClass}">\n        ${innerHtml}\n      </div>`
     : `<div id="exam-logo-box" class="${newBoxClass}"></div>`;
 
-  // 3. Replace existing #exam-logo-box (handles nested inner divs cleanly via marker replacement)
-  const logoBoxRegex =
-    /<div\s+id=["']exam-logo-box["'][^>]*>([\s\S]*?)<\/div>(\s*<!--\s*end-exam-logo-box\s*-->)?/i;
-
-  // Match full block delimited by end comment if present (supports nested center/teacher divs)
-  const markedBoxRegex =
-    /<!--\s*exam-logo-box-start\s*-->[\s\S]*?<!--\s*exam-logo-box-end\s*-->/i;
-
   const wrappedReplacement = `<!-- exam-logo-box-start -->\n      ${logoBoxReplacement}\n      <!-- exam-logo-box-end -->`;
 
-  if (markedBoxRegex.test(updated)) {
-    return updated.replace(markedBoxRegex, wrappedReplacement);
-  }
-
+  const logoBoxRegex = /<div\s+id=["']exam-logo-box["'][^>]*>[\s\S]*?<\/div>/i;
   if (logoBoxRegex.test(updated)) {
     return updated.replace(logoBoxRegex, wrappedReplacement);
   }
 
-  // 4. Fallback: if exam HTML lacks #exam-logo-box (e.g. older saved exam), inject right after <header ...> or Main Header Card opening
+  // Fallback for older saved exams without #exam-logo-box
   const headerTagRegex = /(<header[^>]*>)/i;
   if (headerTagRegex.test(updated)) {
     return updated.replace(headerTagRegex, `$1\n      ${wrappedReplacement}`);

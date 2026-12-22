@@ -372,6 +372,7 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
 
     try {
       const payloadImages = images.map((img) => ({
+        name: img.name,
         mimeType: img.mimeType,
         data: img.data,
       }));

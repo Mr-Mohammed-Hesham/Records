@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import cors from "cors";
 import JSZip from "jszip";
@@ -847,48 +847,29 @@ async function generateExamCodePayload(
     const userApiKey = (body?.apiKey as string)?.trim() || (authHeader?.replace(/^Bearer\s+/i, ""))?.trim() || "";
     const ai = getGeminiClient(userApiKey);
 
-    // Prepare contents: image and document parts + user provided text
-    const parts: any[] = [];
-
-    // Add direct exam text if provided by teacher
-    if (hasText) {
-      parts.push({
-        text: `=== EXAM TEXT / DIRECT QUESTIONS / CONTENT PROVIDED BY TEACHER ===\n${examText.trim()}\n\nSTRICT INSTRUCTION: Extract and formulate the questions directly from this provided text and content! Do NOT use generic or unrelated questions.`
-      });
+    // Extract and normalize uploaded files (images, PDFs, DOCX/PPTX/DOC/PPT, TXT/MD/CSV/JSON) and direct text
+    const extractedInput = await extractUploadedLessonBlocks(images, examText, "ar");
+    if (!extractedInput.ok || !extractedInput.blocks) {
+      return {
+        ok: false,
+        status: extractedInput.status || 400,
+        error: extractedInput.error || "تعذرت قراءة الملفات المرفوعة. يرجى التأكد من صيغة الملف والمحاولة مرة أخرى.",
+      };
     }
 
-    // Add image and file parts
-    if (hasImages) {
-      for (const img of images) {
-        // Clean base64 if it has data URL prefix
-        let base64Data = img.data || "";
-        if (base64Data.includes(",")) {
-          base64Data = base64Data.split(",")[1];
-        }
-
-        const mimeType = img.mimeType || "image/jpeg";
-        
-        // If it's a plain text file, decode and send as direct text part for optimal parsing
-        if (mimeType.startsWith("text/")) {
-          try {
-            const decodedText = Buffer.from(base64Data, "base64").toString("utf-8");
-            parts.push({
-              text: `=== ATTACHED EXAM DOCUMENT/FILE CONTENT (${img.name || "Exam Document"}) ===\n${decodedText}`
-            });
-            continue;
-          } catch {
-            // fallback to inlineData
-          }
-        }
-
-        // Images (jpeg, png, webp) and PDFs
-        parts.push({
-          inlineData: {
-            mimeType: mimeType,
-            data: base64Data,
-          },
-        });
-      }
+    const inputBlocks: any[] = [...extractedInput.blocks];
+    if (hasText) {
+      inputBlocks.push({
+        type: "text",
+        text: "STRICT INSTRUCTION: Extract and formulate the questions directly from the provided text and uploaded materials above! Do NOT use generic or unrelated questions.",
+      });
+    }
+    if (inputBlocks.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: "الرجاء رفع صورة أو ملف مدعوم أو كتابة نص الامتحان والأسئلة.",
+      };
     }
 
     const isExactExtract = generationMode === "exact_extract";
@@ -978,145 +959,180 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
 7. Exam Title: ${examTitle || "Auto-detect from curriculum topic"}.
 8. Difficulty: ${difficulty === "same" ? "نفس مستوى صعوبة مسائل الصورة/الملف" : difficulty}.
 9. Additional instructions: ${instructions || "None"}.
+10. Keep each inline SVG in 'diagramSvg' crisp, minimal, and compact (under 1100 characters) and keep each 'explanation' clear and concise (1-2 sentences) so the exam generates quickly and cleanly.
 `;
 
-    parts.push({ text: promptText });
+    inputBlocks.push({ type: "text", text: promptText });
 
-    const modelsToTry = [
-      "gemini-3-flash-preview",
-      "gemini-2.5-flash",
-      "gemini-3.1-flash-lite-preview",
-      "gemini-flash-latest",
+    const examJsonSchema = {
+      type: "object",
+      properties: {
+        examTitle: {
+          type: "string",
+          description: "Title of the exam detected from the image/file topic",
+        },
+        detectedSubject: {
+          type: "string",
+          description: "Detected subject (e.g. Mathematics, Chemistry, Physics, English, Arabic, History)",
+        },
+        keyFormulas: {
+          type: "array",
+          description: "2 to 4 key mathematical or physical formulas, laws, or core rules strictly relevant to this exam's lesson. If the subject has no formulas, return [].",
+          items: {
+            type: "object",
+            properties: {
+              titleAr: { type: "string", description: "Title of the law in Arabic" },
+              titleEn: { type: "string", description: "Title in English" },
+              formula: { type: "string", description: "Formula or equation" },
+            },
+            required: ["titleAr", "formula"],
+          },
+        },
+        detectedLanguage: {
+          type: "string",
+          description: "The code language, e.g., html, python, javascript, json",
+        },
+        suggestedFileName: {
+          type: "string",
+          description: "Suggested file name with extension, e.g. exam_quiz.html or exam.py",
+        },
+        summary: {
+          type: "string",
+          description: "A friendly Arabic summary explaining that questions were generated 100% from the image/file only, highlighting the variety of problems, functions, and laws",
+        },
+        extractedQuestions: {
+          type: "array",
+          description: "Comprehensive list of questions covering quantitative problems, functions, graphs, tables, and laws",
+          items: {
+            type: "object",
+            properties: {
+              number: { type: "integer" },
+              question: { type: "string" },
+              questionAr: { type: "string" },
+              questionEn: { type: "string" },
+              type: { type: "string", description: "mcq, true_false, essay, or coding" },
+              category: {
+                type: "string",
+                description: "Category: 'problem_and_law', 'function_and_graph', 'practical_and_table', or 'interactive_reasoning'",
+              },
+              lawOrFormula: {
+                type: "string",
+                description: "The mathematical formula, function, or scientific law applied",
+              },
+              diagramSvg: {
+                type: "string",
+                description: "Compact inline SVG (<svg viewBox='0 0 360 150' class='exam-diagram' xmlns='http://www.w3.org/2000/svg'>...</svg>) with axes, arrows, and labels (under 1100 chars).",
+              },
+              tableHtml: {
+                type: "string",
+                description: "Clean HTML table (<table class='exam-table'>...</table>) with header and data rows.",
+              },
+              options: {
+                type: "array",
+                items: { type: "string" },
+              },
+              optionsAr: {
+                type: "array",
+                items: { type: "string" },
+              },
+              optionsEn: {
+                type: "array",
+                items: { type: "string" },
+              },
+              correctAnswer: { type: "string" },
+              correctIndex: { type: "integer" },
+              explanation: { type: "string" },
+              explanationAr: { type: "string" },
+              explanationEn: { type: "string" },
+              points: { type: "number" },
+            },
+            required: ["number", "question", "options"],
+          },
+        },
+      },
+      required: ["examTitle", "extractedQuestions", "summary"],
+    };
+
+    const attempts: Array<{ model: string; thinkingLevel: "low" | "minimal"; timeoutMs: number }> = [
+      { model: "gemini-helium", thinkingLevel: "low", timeoutMs: 80_000 },
+      { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 70_000 },
+      { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 80_000 },
     ];
+
+    const runWithTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<T>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s on ${label}`));
+            }, timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
     let lastError: any = null;
-    let response: any = null;
+    let rawText = "";
 
     onStage?.("generating");
-    for (const modelName of modelsToTry) {
+    for (const cfg of attempts) {
       try {
-        console.log(`[Hesham Exam AI] Analyzing image/file with model: ${modelName}...`);
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: parts,
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: "application/json",
-            maxOutputTokens: 16384,
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                examTitle: {
-                  type: Type.STRING,
-                  description: "Title of the exam detected from the image/file topic",
-                },
-                detectedSubject: {
-                  type: Type.STRING,
-                  description: "Detected subject (e.g. Mathematics, Chemistry, Physics, English, Arabic, History)",
-                },
-                keyFormulas: {
-                  type: Type.ARRAY,
-                  description: "2 to 4 key mathematical or physical formulas, laws, or core rules strictly relevant to this exam's lesson. If the subject has no formulas, return [].",
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      titleAr: { type: Type.STRING, description: "Title of the law in Arabic" },
-                      titleEn: { type: Type.STRING, description: "Title in English" },
-                      formula: { type: Type.STRING, description: "Formula or equation" },
-                    },
-                    required: ["titleAr", "formula"],
-                  },
-                },
-                detectedLanguage: {
-                  type: Type.STRING,
-                  description: "The code language, e.g., html, python, javascript, json",
-                },
-                suggestedFileName: {
-                  type: Type.STRING,
-                  description: "Suggested file name with extension, e.g. exam_quiz.html or exam.py",
-                },
-                summary: {
-                  type: Type.STRING,
-                  description: "A friendly Arabic summary explaining that questions were generated 100% from the image/file only, highlighting the variety of problems, functions, and laws",
-                },
-                extractedQuestions: {
-                  type: Type.ARRAY,
-                  description: "Comprehensive list of questions covering quantitative problems, functions, graphs, tables, and laws",
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      number: { type: Type.INTEGER },
-                      question: { type: Type.STRING },
-                      questionAr: { type: Type.STRING },
-                      questionEn: { type: Type.STRING },
-                      type: { type: Type.STRING, description: "mcq, true_false, essay, or coding" },
-                      category: {
-                        type: Type.STRING,
-                        description: "Category: 'problem_and_law' (مسألة حسابية وتطبيق قانون), 'function_and_graph' (دالة وعلاقة بيانية وتناسب), 'practical_and_table' (تجربة عملية وجدول قياسات), or 'interactive_reasoning' (استنتاج وتطبيق تفاعلي)",
-                      },
-                      lawOrFormula: {
-                        type: Type.STRING,
-                        description: "The mathematical formula, function, or scientific law applied (e.g. 'V = I × R' or 'f(x) = ax² + bx + c' or 'F = m × a')",
-                      },
-                      diagramSvg: {
-                        type: Type.STRING,
-                        description: "If the question tests a graph, function curve, circuit, geometric figure, or mechanism, provide a clean inline SVG (<svg viewBox='0 0 360 160' class='exam-diagram' xmlns='http://www.w3.org/2000/svg'>...</svg>) with axes, arrows, and labels.",
-                      },
-                      tableHtml: {
-                        type: Type.STRING,
-                        description: "If the question is based on experimental data, measurements, truth tables, or coordinates, provide a clean HTML table (<table class='exam-table'>...</table>) with header and data rows.",
-                      },
-                      options: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                      optionsAr: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                      optionsEn: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                      correctAnswer: { type: Type.STRING },
-                      correctIndex: { type: Type.INTEGER },
-                      explanation: { type: Type.STRING },
-                      explanationAr: { type: Type.STRING },
-                      explanationEn: { type: Type.STRING },
-                      points: { type: Type.NUMBER },
-                    },
-                    required: ["number", "question", "options"],
-                  },
-                },
-              },
-              required: ["examTitle", "extractedQuestions", "summary"],
+        console.log(`[Hesham Exam AI] Generating with ${cfg.model} (thinking=${cfg.thinkingLevel}, timeout=${Math.round(cfg.timeoutMs / 1000)}s)...`);
+        const interaction: any = await runWithTimeout(
+          ai.interactions.create({
+            model: cfg.model,
+            system_instruction: systemPrompt,
+            input: inputBlocks,
+            store: false,
+            generation_config: {
+              thinking_level: cfg.thinkingLevel,
             },
-          },
-        });
-        if (response && response.text) {
-          console.log(`[Hesham Exam AI] Question extraction successful with model: ${modelName}`);
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: examJsonSchema,
+            },
+          }),
+          cfg.timeoutMs,
+          `${cfg.model}/${cfg.thinkingLevel}`
+        );
+
+        const textOut = typeof interaction?.output_text === "string" ? interaction.output_text.trim() : "";
+        if (textOut) {
+          rawText = textOut;
+          console.log(`[Hesham Exam AI] Exam generation succeeded with ${cfg.model} (thinking=${cfg.thinkingLevel})`);
           break;
         }
+        lastError = new Error(`Empty output from ${cfg.model}`);
       } catch (err: any) {
         lastError = err;
         const statusCode = err?.status || err?.code || 0;
-        console.log(`[Hesham Exam AI] Model ${modelName} returned error (${statusCode}): ${err?.message || err}, switching to fallback model...`);
+        console.log(`[Hesham Exam AI] Attempt ${cfg.model}/${cfg.thinkingLevel} failed (${statusCode}): ${err?.message || err}`);
         if (isTransientModelError(err)) {
-          await new Promise((resolve) => setTimeout(resolve, 300));
+          await new Promise((resolve) => setTimeout(resolve, 600));
         }
       }
     }
 
     let parsedData: any = null;
 
-    if (response && response.text) {
-      const rawText = response.text || "";
+    if (rawText) {
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
       try {
-        parsedData = JSON.parse(rawText);
+        parsedData = JSON.parse(cleaned);
       } catch (parseErr) {
         console.error("Failed to parse JSON response from Gemini, falling back to regex extraction", parseErr);
-        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
-          parsedData = JSON.parse(jsonMatch[0]);
+          try {
+            parsedData = JSON.parse(jsonMatch[0]);
+          } catch (innerErr) {
+            console.error("Fallback JSON parse also failed:", innerErr);
+          }
         }
       }
     }
@@ -2250,9 +2266,11 @@ async function extractUploadedLessonBlocks(
 
       if (
         mimeType.startsWith("text/") ||
+        mimeType === "application/json" ||
         lowerName.endsWith(".md") ||
         lowerName.endsWith(".txt") ||
-        lowerName.endsWith(".csv")
+        lowerName.endsWith(".csv") ||
+        lowerName.endsWith(".json")
       ) {
         try {
           const decoded = Buffer.from(base64Data, "base64").toString("utf-8");
