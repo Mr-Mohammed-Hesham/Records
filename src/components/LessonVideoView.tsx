@@ -79,6 +79,7 @@ import {
 } from '../utils/lessonVideoRenderer';
 import { fixWebmDuration } from '../utils/fixWebmDuration';
 import { VISUAL_TYPE_OPTIONS } from '../utils/lessonVideoVisuals';
+import { fetchApiWithFallback } from '../hesham-exam/config/api';
 
 interface LessonVideoViewProps {
   teacherName?: string;
@@ -976,30 +977,40 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     setGenError(null);
     setGenStage(tr('جاري تحليل ملف الدرس واستخراج الأفكار الأساسية...', 'Analyzing lesson file...'));
 
-    const apiPrefix = baseUrl.endsWith('/Records/') ? '/Records' : '';
-
     try {
-      const startRes = await fetch(`${apiPrefix}/api/generate-lesson-video/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          files: uploadedFiles.map((f) => ({
-            name: f.name,
-            mimeType: f.mimeType,
-            data: f.dataUrl,
-          })),
-          lessonText,
-          lessonTitle,
-          subject,
-          grade,
-          term,
-          teacherName,
-          language: outputLanguage,
-          sceneCount,
-          pacing,
-          extraInstructions,
-        }),
-      });
+      const { response: startRes, base: matchedBase } = await fetchApiWithFallback(
+        '/api/generate-lesson-video/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            files: uploadedFiles.map((f) => ({
+              name: f.name,
+              mimeType: f.mimeType,
+              data: f.dataUrl,
+            })),
+            lessonText,
+            lessonTitle,
+            subject,
+            grade,
+            term,
+            teacherName,
+            language: outputLanguage,
+            sceneCount,
+            pacing,
+            extraInstructions,
+          }),
+        },
+        { retryOnNetworkError: true, retryDelayMs: 1200 }
+      );
+      if (startRes.status === 405) {
+        throw new Error(
+          tr(
+            'ميزة توليد فيديوهات الشرح بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405).',
+            'AI lesson video generation requires the live full-stack server. This host is static and rejects POST requests (HTTP 405).'
+          )
+        );
+      }
       const startData = await parseJsonSafe(startRes);
       if (!startRes.ok || !startData?.jobId) {
         throw new Error(
@@ -1017,7 +1028,10 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
 
         let pollRes: Response;
         try {
-          pollRes = await fetch(`${apiPrefix}/api/generate-lesson-video/status/${jobId}`);
+          pollRes = await fetch(`${matchedBase}/api/generate-lesson-video/status/${encodeURIComponent(jobId)}`, {
+            method: 'GET',
+            cache: 'no-store',
+          });
         } catch {
           transientFails += 1;
           if (transientFails >= 6) {
@@ -1474,7 +1488,6 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     };
 
     const scenes = project.scenes;
-    const apiPrefix = baseUrl.endsWith('/Records/') ? '/Records' : '';
     const sceneAudioBuffers: Array<AudioBuffer | null> = [];
     let customAudioBuffer: AudioBuffer | null = null;
     let hasRealAudio = false;
@@ -1505,7 +1518,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         let wavBuffer = ttsCacheRef.current.get(cacheKey);
         if (!wavBuffer) {
           try {
-            const resp = await fetch(`${apiPrefix}/api/lesson-video/tts`, {
+            const { response: resp } = await fetchApiWithFallback('/api/lesson-video/tts', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -1514,6 +1527,14 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
                 voice: ttsVoice,
               }),
             });
+            if (resp.status === 405) {
+              throw new Error(
+                tr(
+                  'ميزة توليد الصوت بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر (خطأ 405). يمكنك اختيار الوضع الصامت أو رفع ملف صوتي.',
+                  'AI voice narration requires the live full-stack server (HTTP 405). Switch to Silent mode or upload custom audio.'
+                )
+              );
+            }
             const json = await resp.json().catch(() => ({}));
             if (!resp.ok || !json?.success || !json?.data) {
               throw new Error(

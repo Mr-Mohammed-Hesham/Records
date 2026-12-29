@@ -125,9 +125,92 @@ export function getApiBaseUrl(): string {
   return "";
 }
 
-function getLocalApiPrefix(): string {
+export function getLocalApiPrefix(): string {
   const base = (import.meta.env.BASE_URL || "/").toString();
   return base.endsWith("/Records/") ? "/Records" : "";
+}
+
+export function getApiBaseCandidates(): string[] {
+  const externalBase = getApiBaseUrl();
+  if (externalBase) {
+    return [externalBase];
+  }
+
+  const localPrefix = getLocalApiPrefix();
+  const candidates: string[] = [];
+
+  if (typeof window !== "undefined") {
+    const pathname = window.location.pathname || "/";
+    if (pathname.startsWith("/Records")) {
+      candidates.push("/Records", "");
+    } else if (pathname.startsWith("/Hesham-Exam")) {
+      candidates.push("/Hesham-Exam", "");
+    }
+  }
+
+  candidates.push(localPrefix, localPrefix === "/Records" ? "" : "/Records");
+  return Array.from(new Set(candidates));
+}
+
+export async function fetchApiWithFallback(
+  apiPath: string,
+  init: RequestInit,
+  options?: { retryOnNetworkError?: boolean; retryDelayMs?: number }
+): Promise<{ response: Response; base: string }> {
+  const normalizedPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+  const bases = getApiBaseCandidates();
+  const retryOnNetworkError = options?.retryOnNetworkError ?? false;
+  const retryDelayMs = options?.retryDelayMs ?? 1200;
+
+  let lastResult: { response: Response; base: string } | null = null;
+  let lastNetworkError: any = null;
+
+  for (const base of bases) {
+    const url = `${base}${normalizedPath}`;
+    let res: Response | null = null;
+    const maxAttempts = retryOnNetworkError ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        res = await fetch(url, init);
+        lastNetworkError = null;
+        break;
+      } catch (err) {
+        lastNetworkError = err;
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((r) => setTimeout(r, retryDelayMs));
+        }
+      }
+    }
+
+    if (!res) {
+      continue;
+    }
+
+    lastResult = { response: res, base };
+    if (res.status !== 404 && res.status !== 405) {
+      return lastResult;
+    }
+  }
+
+  if (lastResult) {
+    return lastResult;
+  }
+
+  throw lastNetworkError || new TypeError("Failed to fetch");
+}
+
+function resolveApiUrl(apiPath: string): string {
+  const normalizedPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+  const customUrl = getCustomBackendUrl();
+  if (customUrl) {
+    return `${customUrl}${normalizedPath}`;
+  }
+  const envUrl = getApiBaseUrl();
+  if (envUrl) {
+    return `${envUrl}${normalizedPath}`;
+  }
+  return `${getLocalApiPrefix()}${normalizedPath}`;
 }
 
 export const API_ROUTES = {
@@ -137,49 +220,17 @@ export const API_ROUTES = {
     // On external sites without a working backend API, use client/direct engine
     return (isRunningOnGitHubPages() || isExternalOrigin()) && !customUrl && !envUrl;
   },
-  generateExamCodeStart: () => {
-    const customUrl = getCustomBackendUrl();
-    if (customUrl) {
-      return `${customUrl}/api/generate-exam-code/start`;
-    }
-    const envUrl = getApiBaseUrl();
-    if (envUrl) {
-      return `${envUrl}/api/generate-exam-code/start`;
-    }
-    return `${getLocalApiPrefix()}/api/generate-exam-code/start`;
-  },
-  generateExamCodeStatus: (jobId: string) => {
-    const safeId = encodeURIComponent(jobId);
-    const customUrl = getCustomBackendUrl();
-    if (customUrl) {
-      return `${customUrl}/api/generate-exam-code/status/${safeId}`;
-    }
-    const envUrl = getApiBaseUrl();
-    if (envUrl) {
-      return `${envUrl}/api/generate-exam-code/status/${safeId}`;
-    }
-    return `${getLocalApiPrefix()}/api/generate-exam-code/status/${safeId}`;
-  },
-  generateExamCode: () => {
-    const customUrl = getCustomBackendUrl();
-    if (customUrl) {
-      return `${customUrl}/api/generate-exam-code`;
-    }
-    const envUrl = getApiBaseUrl();
-    if (envUrl) {
-      return `${envUrl}/api/generate-exam-code`;
-    }
-    return `${getLocalApiPrefix()}/api/generate-exam-code`;
-  },
-  health: () => {
-    const customUrl = getCustomBackendUrl();
-    if (customUrl) {
-      return `${customUrl}/api/health`;
-    }
-    const envUrl = getApiBaseUrl();
-    if (envUrl) {
-      return `${envUrl}/api/health`;
-    }
-    return `${getLocalApiPrefix()}/api/health`;
-  },
+  generateExamCodeStart: () => resolveApiUrl("/api/generate-exam-code/start"),
+  generateExamCodeStatus: (jobId: string) =>
+    resolveApiUrl(`/api/generate-exam-code/status/${encodeURIComponent(jobId)}`),
+  generateExamCode: () => resolveApiUrl("/api/generate-exam-code"),
+  generateLessonSummaryStart: () => resolveApiUrl("/api/generate-lesson-summary/start"),
+  generateLessonSummaryStatus: (jobId: string) =>
+    resolveApiUrl(`/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`),
+  generateLessonSummary: () => resolveApiUrl("/api/generate-lesson-summary"),
+  generateLessonVideoStart: () => resolveApiUrl("/api/generate-lesson-video/start"),
+  generateLessonVideoStatus: (jobId: string) =>
+    resolveApiUrl(`/api/generate-lesson-video/status/${encodeURIComponent(jobId)}`),
+  lessonVideoTts: () => resolveApiUrl("/api/lesson-video/tts"),
+  health: () => resolveApiUrl("/api/health"),
 };

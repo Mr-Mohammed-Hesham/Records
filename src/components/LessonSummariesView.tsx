@@ -39,7 +39,7 @@ import type {
   TeacherSettings,
 } from '../types';
 import { ACADEMIC_TERMS } from '../services/firebase';
-import { getApiBaseUrl } from '../hesham-exam/config/api';
+import { fetchApiWithFallback } from '../hesham-exam/config/api';
 import {
   A4_HEIGHT_PX,
   A4_WIDTH_PX,
@@ -514,14 +514,6 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
     };
 
     try {
-      const base = getApiBaseUrl();
-      const startEndpoint = base
-        ? `${base}/api/generate-lesson-summary/start`
-        : '/api/generate-lesson-summary/start';
-      const fallbackEndpoint = base
-        ? `${base}/api/generate-lesson-summary`
-        : '/api/generate-lesson-summary';
-
       const requestBody = JSON.stringify({
         files: uploadedFiles.map((f) => ({
           name: f.name,
@@ -543,40 +535,46 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
         extraInstructions,
       });
 
-      // Step 1: Start background job (returns jobId quickly so proxies never time out)
-      let startResponse: Response | null = null;
-      let startError: any = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          startResponse = await fetch(startEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: requestBody,
-          });
-          break;
-        } catch (err) {
-          startError = err;
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 1200));
-          }
-        }
-      }
-
-      if (!startResponse) {
-        throw startError || new TypeError('Failed to fetch');
-      }
+      // Step 1: Start background job (tries /Records/api/* and /api/* automatically on 404/405)
+      const { response: startResponse, base: matchedBase } = await fetchApiWithFallback(
+        '/api/generate-lesson-summary/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: requestBody,
+        },
+        { retryOnNetworkError: true, retryDelayMs: 1200 }
+      );
 
       const startPayload = await parseJsonSafe(startResponse);
       let resultData: any = null;
 
+      if (startResponse.status === 405) {
+        throw new Error(
+          tr(
+            'ميزة تلخيص الدروس بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405). افتح رابط المنصة المباشر على الخادم أو اربط رابط الخادم من إعدادات منصة الامتحانات.',
+            'AI lesson summarization requires the live full-stack server. This host is static and rejects POST processing requests (HTTP 405). Open the live server URL or configure a backend URL in Exam platform settings.'
+          )
+        );
+      }
+
       if (startResponse.status === 404) {
         // Fallback for older server instances without async job endpoints
-        const syncResponse = await fetch(fallbackEndpoint, {
+        const fallbackRes = await fetchApiWithFallback('/api/generate-lesson-summary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: requestBody,
         });
+        const syncResponse = fallbackRes.response;
         const syncPayload = await parseJsonSafe(syncResponse);
+        if (syncResponse.status === 405) {
+          throw new Error(
+            tr(
+              'ميزة تلخيص الدروس بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405).',
+              'AI lesson summarization requires the live full-stack server. This host is static and rejects POST processing requests (HTTP 405).'
+            )
+          );
+        }
         if (!syncResponse.ok || !syncPayload?.success || !syncPayload?.data) {
           throw new Error(
             syncPayload?.error ||
@@ -592,11 +590,9 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
           );
         }
 
-        // Step 2: Poll job status until complete (tolerating transient network blips)
+        // Step 2: Poll job status on the exact base that accepted /start
         const jobId = startPayload.jobId as string;
-        const statusEndpoint = base
-          ? `${base}/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`
-          : `/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`;
+        const statusEndpoint = `${matchedBase}/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`;
 
         const startedAt = Date.now();
         const MAX_WAIT_MS = 4 * 60 * 1000; // 4 minutes safety ceiling
