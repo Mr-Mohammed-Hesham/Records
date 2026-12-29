@@ -80,6 +80,7 @@ import {
 import { fixWebmDuration } from '../utils/fixWebmDuration';
 import { VISUAL_TYPE_OPTIONS } from '../utils/lessonVideoVisuals';
 import { API_ROUTES, fetchApiWithFallback, getGeminiApiKey } from '../hesham-exam/config/api';
+import { ApiConfigModal } from '../hesham-exam/components/ApiConfigModal';
 import {
   generateLessonTtsWithClientGemini,
   generateLessonVideoWithClientGemini,
@@ -357,6 +358,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [genStage, setGenStage] = useState('');
   const [genError, setGenError] = useState<string | null>(null);
+  const [isApiConfigOpen, setIsApiConfigOpen] = useState(false);
   const isMountedRef = useRef(true);
 
   // Logo & branding preferences
@@ -2502,9 +2504,21 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
               </div>
 
               {genError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-200">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{genError}</span>
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-200 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{genError}</span>
+                  </div>
+                  {/Gemini|الربط|405/i.test(genError) && (
+                    <button
+                      type="button"
+                      onClick={() => setIsApiConfigOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{tr('فتح الربط المباشر الآن', 'Open Direct Connection Now')}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -4043,6 +4057,21 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         variant="danger"
         onCancel={() => setPendingDeleteSceneIdx(null)}
         onConfirm={confirmDeleteScene}
+      />
+
+      <ApiConfigModal
+        isOpen={isApiConfigOpen}
+        onClose={() => setIsApiConfigOpen(false)}
+        onSaved={() => {
+          setGenError(null);
+          onToast(
+            'success',
+            tr(
+              'تم حفظ الربط بنجاح! اضغط الآن على زر التوليد لتشغيل الميزة مباشرة.',
+              'Connection saved! Click Generate now.'
+            )
+          );
+        }}
       />
     </div>
   );

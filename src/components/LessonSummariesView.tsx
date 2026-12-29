@@ -40,6 +40,7 @@ import type {
 } from '../types';
 import { ACADEMIC_TERMS } from '../services/firebase';
 import { API_ROUTES, fetchApiWithFallback, getGeminiApiKey } from '../hesham-exam/config/api';
+import { ApiConfigModal } from '../hesham-exam/components/ApiConfigModal';
 import { generateLessonSummaryWithClientGemini } from '../services/clientLessonAiService';
 import {
   A4_HEIGHT_PX,
@@ -248,6 +249,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStage, setGenerationStage] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isApiConfigOpen, setIsApiConfigOpen] = useState(false);
 
   // Active preview summary
   const [activeSummary, setActiveSummary] = useState<LessonSummaryData | null>(null);
@@ -1723,9 +1725,21 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
 
                   {/* Error Message */}
                   {errorMessage && (
-                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{errorMessage}</span>
+                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{errorMessage}</span>
+                      </div>
+                      {/Gemini|الربط|405/i.test(errorMessage) && (
+                        <button
+                          type="button"
+                          onClick={() => setIsApiConfigOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{tr('فتح الربط المباشر الآن', 'Open Direct Connection Now')}</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -2383,6 +2397,21 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
             setActiveSummary(null);
           }
           onNotify?.(tr('تم حذف الملخص من المكتبة.', 'Summary deleted from library.'), 'info');
+        }}
+      />
+
+      <ApiConfigModal
+        isOpen={isApiConfigOpen}
+        onClose={() => setIsApiConfigOpen(false)}
+        onSaved={() => {
+          setErrorMessage(null);
+          onNotify?.(
+            tr(
+              'تم حفظ الربط بنجاح! اضغط الآن على زر التلخيص لتشغيل الميزة مباشرة.',
+              'Connection saved! Click Generate Summary now.'
+            ),
+            'success'
+          );
         }}
       />
     </div>

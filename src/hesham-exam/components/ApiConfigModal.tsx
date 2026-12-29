@@ -36,12 +36,14 @@ export const ApiConfigModal: React.FC<ApiConfigModalProps> = ({
   const [isSaved, setIsSaved] = useState(false);
   const [testStatus, setTestStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
   const [testMessage, setTestMessage] = useState("");
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setApiKey(getGeminiApiKey());
       setBackendUrl(getCustomBackendUrl());
       setIsSaved(false);
+      setConfirmClearOpen(false);
       setTestStatus("idle");
       setTestMessage("");
     }
@@ -65,10 +67,8 @@ export const ApiConfigModal: React.FC<ApiConfigModalProps> = ({
     setTimeout(() => {
       setIsSaved(false);
       onClose();
-    }, 1200);
+    }, 600);
   };
-
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const handleClear = () => {
     if (!confirmClearOpen && (apiKey.trim() || backendUrl.trim())) {
@@ -148,7 +148,10 @@ export const ApiConfigModal: React.FC<ApiConfigModalProps> = ({
   const isExternal = isExternalOrigin();
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-hidden animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-hidden animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div 
         className="w-full max-w-xl bg-slate-900 border border-slate-700/80 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-y-auto max-h-[92dvh] text-right"
         dir="rtl"
@@ -196,7 +199,7 @@ export const ApiConfigModal: React.FC<ApiConfigModalProps> = ({
                   أنت تعمل على موقع خارجي ثابت ({typeof window !== "undefined" ? window.location.hostname : "GitHub Pages"}):
                 </p>
                 <p className="text-slate-300">
-                  لتمكين استخراج الأسئلة من الصور عبر الذكاء الاصطناعي مباشرة من المتصفح بدون الحاجة لخادم، ضع مفتاح <strong className="text-amber-300">Gemini API المجاني</strong> أدناه. أو يمكنك كتابة نص الامتحان مباشرة لتوليد أسئلته فوراً.
+                  أضف المفتاح مرة واحدة ليتم تشغيل <strong className="text-amber-300">تلخيص الدروس وفيديوهات الشرح والصوت ومنصة الامتحانات</strong> مباشرة من التطبيق المثبت دون الحاجة لخادم.
                 </p>
               </div>
             </div>
