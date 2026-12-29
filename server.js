@@ -39,6 +39,7 @@ var import_vite = require("vite");
 var import_genai = require("@google/genai");
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_cors = __toESM(require("cors"), 1);
+var import_jszip = __toESM(require("jszip"), 1);
 
 // src/hesham-exam/data/officialTemplate.ts
 var OFFICIAL_HESHAM_EXAM_TEMPLATE = `<!DOCTYPE html>
@@ -199,9 +200,9 @@ var OFFICIAL_HESHAM_EXAM_TEMPLATE = `<!DOCTYPE html>
 
     <!-- \u{1F4DD} \u0639\u0646\u0627\u0648\u064A\u0646 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0648\u0627\u0644\u0648\u0635\u0641 \u0627\u0644\u0645\u0639\u062A\u0645\u062F \u0644\u0645\u0627\u062F\u062A\u064A \u0627\u0644\u0641\u064A\u0632\u064A\u0627\u0621 \u0648\u0627\u0644\u0631\u064A\u0627\u0636\u064A\u0627\u062A -->
     <header class="max-w-4xl mx-auto bg-white p-6 rounded-2xl shadow-lg mb-8 border-4 border-teal-400">
-        <div id="exam-logo-box" class="flex justify-center mb-3">
-            <img src="/teacher-logo.jpg" alt="\u0634\u0639\u0627\u0631 \u0627\u0644\u0647\u0648\u064A\u0629" class="h-16 w-24 object-cover rounded-xl border border-teal-300 shadow-sm" onerror="if(!this.src.endsWith('/teacher-logo.jpg'))this.src='/teacher-logo.jpg'">
-        </div>
+        <!-- exam-logo-box-start -->
+        <div id="exam-logo-box" class="hidden flex-wrap items-center justify-center gap-4 sm:gap-6 mb-4"></div>
+        <!-- exam-logo-box-end -->
         <div class="text-center">
             <h1 class="text-2xl md:text-3xl font-bold text-gray-900 mb-2" data-ar="\u{1F4D0} \u0627\u0645\u062A\u062D\u0627\u0646 \u0627\u0644\u0641\u064A\u0632\u064A\u0627\u0621 \u0648\u0627\u0644\u0631\u064A\u0627\u0636\u064A\u0627\u062A \u0627\u0644\u062A\u0641\u0627\u0639\u0644\u064A \u0627\u0644\u0645\u062A\u0643\u0627\u0645\u0644" data-en="\u{1F4D0} Interactive Physics & Mathematics Integrated Exam">\u{1F4D0} \u0627\u0645\u062A\u062D\u0627\u0646 \u0627\u0644\u0641\u064A\u0632\u064A\u0627\u0621 \u0648\u0627\u0644\u0631\u064A\u0627\u0636\u064A\u0627\u062A \u0627\u0644\u062A\u0641\u0627\u0639\u0644\u064A \u0627\u0644\u0645\u062A\u0643\u0627\u0645\u0644</h1>
             <h2 class="text-lg text-teal-600 font-semibold" data-ar="\u0627\u0644\u0635\u0641 \u0627\u0644\u062B\u0627\u0646\u064A \u0639\u0634\u0631 / \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062B\u0627\u0646\u0648\u064A\u0629 - \u0641\u064A\u0632\u064A\u0627\u0621 \u0648\u0631\u064A\u0627\u0636\u064A\u0627\u062A" data-en="Grade 12 / Secondary - Physics & Mathematics">\u0627\u0644\u0635\u0641 \u0627\u0644\u062B\u0627\u0646\u064A \u0639\u0634\u0631 / \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062B\u0627\u0646\u0648\u064A\u0629 - \u0641\u064A\u0632\u064A\u0627\u0621 \u0648\u0631\u064A\u0627\u0636\u064A\u0627\u062A</h2>
@@ -1208,9 +1209,9 @@ var CODE_TEMPLATES = [
 
     <!-- Main Header Card -->
     <div class="bg-white teal-border-card p-6 md:p-8 mb-8 text-center">
-      <div id="exam-logo-box" class="flex justify-center mb-3">
-        <img src="/teacher-logo.jpg" alt="\u0634\u0639\u0627\u0631 \u0627\u0644\u0647\u0648\u064A\u0629" class="h-16 w-24 object-cover rounded-xl border border-teal-300 shadow-sm" onerror="if(!this.src.endsWith('/teacher-logo.jpg'))this.src='/teacher-logo.jpg'">
-      </div>
+      <!-- exam-logo-box-start -->
+      <div id="exam-logo-box" class="hidden flex-wrap items-center justify-center gap-4 sm:gap-6 mb-4"></div>
+      <!-- exam-logo-box-end -->
       <div class="flex items-center justify-center gap-2 mb-2">
         <span class="text-amber-500 text-2xl font-black">\u26A1</span>
         <h1 id="exam-title-display" class="text-2xl md:text-3xl font-black text-slate-800">
@@ -2383,6 +2384,25 @@ function getGeminiClient(customApiKey) {
     }
   });
 }
+var audioAiInstance = null;
+function getAudioGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured in the environment.");
+  }
+  if (!audioAiInstance) {
+    audioAiInstance = new import_genai.GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build"
+        }
+      }
+    });
+  }
+  return audioAiInstance;
+}
 function isTransientModelError(err) {
   if (!err) return false;
   const status = err.status || err.code;
@@ -2905,6 +2925,7 @@ ${cardsHtml}
       code = code.replace(emptyHeaderCardRegex, fullHeaderCard);
     }
   }
+  code = code.replace(/<img[^>]*teacher-logo\.jpg[^>]*>/gi, "");
   return code;
 }
 app.get(
@@ -2920,87 +2941,75 @@ app.get(
     res.json({ status: "ok", service: "Hesham Exam API", timestamp: (/* @__PURE__ */ new Date()).toISOString() });
   }
 );
-app.post(
-  [
-    "/api/generate-exam-code",
-    "/api/generate-exam-code/",
-    "/Records/api/generate-exam-code",
-    "/Records/api/generate-exam-code/",
-    "/Hesham-Exam/api/generate-exam-code",
-    "/Hesham-Exam/api/generate-exam-code/"
-  ],
-  async (req, res) => {
-    try {
-      const {
-        images = [],
-        // array of { mimeType: string, data: string (base64) }
-        examText = "",
-        // Direct text or questions provided by teacher
-        templateCode,
-        // the old template code
-        templateType = "html",
-        instructions = "",
-        solveQuestions = true,
-        examTitle = "",
-        generationMode = "exact_extract",
-        // "exact_extract" (default: المرجع هو الصورة والتنسيق مقتبس من الكود) | "generate_new_similar"
-        questionCount = 7,
-        durationMinutes = 30,
-        difficulty = "same"
-      } = req.body;
-      const hasImages = Array.isArray(images) && images.length > 0;
-      const hasText = typeof examText === "string" && examText.trim().length > 0;
-      if (!hasImages && !hasText) {
-        return res.status(400).json({
-          success: false,
-          error: "\u0627\u0644\u0631\u062C\u0627\u0621 \u0631\u0641\u0639 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0623\u0648 \u0643\u062A\u0627\u0628\u0629 \u0646\u0635 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0648\u0627\u0644\u0623\u0633\u0626\u0644\u0629 (Please provide at least one image, document, or exam text)."
-        });
-      }
-      const effectiveTemplate = templateCode && typeof templateCode === "string" && templateCode.trim() ? templateCode : CODE_TEMPLATES[0]?.code || "";
-      const userApiKey = req.body.apiKey?.trim() || req.headers.authorization?.replace(/^Bearer\s+/i, "")?.trim() || "";
-      const ai = getGeminiClient(userApiKey);
-      const parts = [];
-      if (hasText) {
-        parts.push({
-          text: `=== EXAM TEXT / DIRECT QUESTIONS / CONTENT PROVIDED BY TEACHER ===
-${examText.trim()}
-
-STRICT INSTRUCTION: Extract and formulate the questions directly from this provided text and content! Do NOT use generic or unrelated questions.`
-        });
-      }
-      if (hasImages) {
-        for (const img of images) {
-          let base64Data = img.data || "";
-          if (base64Data.includes(",")) {
-            base64Data = base64Data.split(",")[1];
-          }
-          const mimeType = img.mimeType || "image/jpeg";
-          if (mimeType.startsWith("text/")) {
-            try {
-              const decodedText = Buffer.from(base64Data, "base64").toString("utf-8");
-              parts.push({
-                text: `=== ATTACHED EXAM DOCUMENT/FILE CONTENT (${img.name || "Exam Document"}) ===
-${decodedText}`
-              });
-              continue;
-            } catch {
-            }
-          }
-          parts.push({
-            inlineData: {
-              mimeType,
-              data: base64Data
-            }
-          });
-        }
-      }
-      const isExactExtract = generationMode === "exact_extract";
-      const preMeta = resolveExamTitleAndGrade({
-        examTitle,
-        instructions,
-        examText
+var examCodeJobs = /* @__PURE__ */ new Map();
+function pruneOldExamJobs() {
+  const cutoff = Date.now() - 20 * 60 * 1e3;
+  for (const [id, job] of examCodeJobs.entries()) {
+    if (job.updatedAt < cutoff) {
+      examCodeJobs.delete(id);
+    }
+  }
+}
+async function generateExamCodePayload(body, authHeader, onStage) {
+  try {
+    const {
+      images = [],
+      // array of { mimeType: string, data: string (base64) }
+      examText = "",
+      // Direct text or questions provided by teacher
+      templateCode,
+      // the old template code
+      instructions = "",
+      solveQuestions = true,
+      examTitle = "",
+      generationMode = "exact_extract",
+      // "exact_extract" | "generate_new_similar"
+      questionCount = 7,
+      durationMinutes = 30,
+      difficulty = "same"
+    } = body || {};
+    const hasImages = Array.isArray(images) && images.length > 0;
+    const hasText = typeof examText === "string" && examText.trim().length > 0;
+    if (!hasImages && !hasText) {
+      return {
+        ok: false,
+        status: 400,
+        error: "\u0627\u0644\u0631\u062C\u0627\u0621 \u0631\u0641\u0639 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0623\u0648 \u0643\u062A\u0627\u0628\u0629 \u0646\u0635 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0648\u0627\u0644\u0623\u0633\u0626\u0644\u0629 (Please provide at least one image, document, or exam text)."
+      };
+    }
+    onStage?.("analyzing");
+    const effectiveTemplate = templateCode && typeof templateCode === "string" && templateCode.trim() ? templateCode : CODE_TEMPLATES[0]?.code || "";
+    const userApiKey = body?.apiKey?.trim() || authHeader?.replace(/^Bearer\s+/i, "")?.trim() || "";
+    const ai = getGeminiClient(userApiKey);
+    const extractedInput = await extractUploadedLessonBlocks(images, examText, "ar");
+    if (!extractedInput.ok || !extractedInput.blocks) {
+      return {
+        ok: false,
+        status: extractedInput.status || 400,
+        error: extractedInput.error || "\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0645\u0631\u0641\u0648\u0639\u0629. \u064A\u0631\u062C\u0649 \u0627\u0644\u062A\u0623\u0643\u062F \u0645\u0646 \u0635\u064A\u063A\u0629 \u0627\u0644\u0645\u0644\u0641 \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649."
+      };
+    }
+    const inputBlocks = [...extractedInput.blocks];
+    if (hasText) {
+      inputBlocks.push({
+        type: "text",
+        text: "STRICT INSTRUCTION: Extract and formulate the questions directly from the provided text and uploaded materials above! Do NOT use generic or unrelated questions."
       });
-      const systemPrompt = `You are "Hesham Exam AI Engine" - an elite educational AI engine specialized in deeply analyzing uploaded exam sheets, worksheets, and textbooks to generate interactive digital exams.
+    }
+    if (inputBlocks.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: "\u0627\u0644\u0631\u062C\u0627\u0621 \u0631\u0641\u0639 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0645\u062F\u0639\u0648\u0645 \u0623\u0648 \u0643\u062A\u0627\u0628\u0629 \u0646\u0635 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0648\u0627\u0644\u0623\u0633\u0626\u0644\u0629."
+      };
+    }
+    const isExactExtract = generationMode === "exact_extract";
+    const preMeta = resolveExamTitleAndGrade({
+      examTitle,
+      instructions,
+      examText
+    });
+    const systemPrompt = `You are "Hesham Exam AI Engine" - an elite educational AI engine specialized in deeply analyzing uploaded exam sheets, worksheets, and textbooks to generate interactive digital exams.
 
 ======================================================================
 CRITICAL CORE DIRECTIVE: FULL SIMULATED EXAM GENERATION (\u062A\u0648\u0644\u064A\u062F \u0627\u0645\u062A\u062D\u0627\u0646 \u0645\u062D\u0627\u0643\u064A \u0628\u0627\u0644\u0643\u0627\u0645\u0644)
@@ -3052,7 +3061,7 @@ MANDATORY QUESTION COUNT REQUIREMENT: EXACTLY ${questionCount} QUESTIONS!
 - Under NO circumstances generate fewer than ${questionCount} questions (e.g. NEVER stop at 3 or 5 questions!).
 - If the uploaded image or text only has 1 or 2 questions, your role is to generate SIMULATED PARALLEL questions on the same scientific laws, concepts, and formulas until the array contains EXACTLY ${questionCount} questions.
 `;
-      const promptText = `
+    const promptText = `
 === ATTACHED EXAM IMAGES / FILES ===
 (Carefully inspect and analyze the attached image/document parts above. Identify the subject, curriculum concepts, formulas, laws, graphs, tables, and numerical relations.)
 
@@ -3077,188 +3086,1636 @@ You MUST return EXACTLY ${questionCount} questions in the 'extractedQuestions' a
 7. Exam Title: ${examTitle || "Auto-detect from curriculum topic"}.
 8. Difficulty: ${difficulty === "same" ? "\u0646\u0641\u0633 \u0645\u0633\u062A\u0648\u0649 \u0635\u0639\u0648\u0628\u0629 \u0645\u0633\u0627\u0626\u0644 \u0627\u0644\u0635\u0648\u0631\u0629/\u0627\u0644\u0645\u0644\u0641" : difficulty}.
 9. Additional instructions: ${instructions || "None"}.
+10. Keep each inline SVG in 'diagramSvg' crisp, minimal, and compact (under 1100 characters) and keep each 'explanation' clear and concise (1-2 sentences) so the exam generates quickly and cleanly.
 `;
-      parts.push({ text: promptText });
-      const modelsToTry = [
-        "gemini-3-flash-preview",
-        "gemini-2.5-flash",
-        "gemini-3.1-flash-lite-preview",
-        "gemini-flash-latest"
-      ];
-      let lastError = null;
-      let response = null;
-      for (const modelName of modelsToTry) {
-        try {
-          console.log(`[Hesham Exam AI] Analyzing image/file with model: ${modelName}...`);
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: parts,
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: "application/json",
-              maxOutputTokens: 16384,
-              responseSchema: {
-                type: import_genai.Type.OBJECT,
-                properties: {
-                  examTitle: {
-                    type: import_genai.Type.STRING,
-                    description: "Title of the exam detected from the image/file topic"
-                  },
-                  detectedSubject: {
-                    type: import_genai.Type.STRING,
-                    description: "Detected subject (e.g. Mathematics, Chemistry, Physics, English, Arabic, History)"
-                  },
-                  keyFormulas: {
-                    type: import_genai.Type.ARRAY,
-                    description: "2 to 4 key mathematical or physical formulas, laws, or core rules strictly relevant to this exam's lesson. If the subject has no formulas, return [].",
-                    items: {
-                      type: import_genai.Type.OBJECT,
-                      properties: {
-                        titleAr: { type: import_genai.Type.STRING, description: "Title of the law in Arabic" },
-                        titleEn: { type: import_genai.Type.STRING, description: "Title in English" },
-                        formula: { type: import_genai.Type.STRING, description: "Formula or equation" }
-                      },
-                      required: ["titleAr", "formula"]
-                    }
-                  },
-                  detectedLanguage: {
-                    type: import_genai.Type.STRING,
-                    description: "The code language, e.g., html, python, javascript, json"
-                  },
-                  suggestedFileName: {
-                    type: import_genai.Type.STRING,
-                    description: "Suggested file name with extension, e.g. exam_quiz.html or exam.py"
-                  },
-                  summary: {
-                    type: import_genai.Type.STRING,
-                    description: "A friendly Arabic summary explaining that questions were generated 100% from the image/file only, highlighting the variety of problems, functions, and laws"
-                  },
-                  extractedQuestions: {
-                    type: import_genai.Type.ARRAY,
-                    description: "Comprehensive list of questions covering quantitative problems, functions, graphs, tables, and laws",
-                    items: {
-                      type: import_genai.Type.OBJECT,
-                      properties: {
-                        number: { type: import_genai.Type.INTEGER },
-                        question: { type: import_genai.Type.STRING },
-                        questionAr: { type: import_genai.Type.STRING },
-                        questionEn: { type: import_genai.Type.STRING },
-                        type: { type: import_genai.Type.STRING, description: "mcq, true_false, essay, or coding" },
-                        category: {
-                          type: import_genai.Type.STRING,
-                          description: "Category: 'problem_and_law' (\u0645\u0633\u0623\u0644\u0629 \u062D\u0633\u0627\u0628\u064A\u0629 \u0648\u062A\u0637\u0628\u064A\u0642 \u0642\u0627\u0646\u0648\u0646), 'function_and_graph' (\u062F\u0627\u0644\u0629 \u0648\u0639\u0644\u0627\u0642\u0629 \u0628\u064A\u0627\u0646\u064A\u0629 \u0648\u062A\u0646\u0627\u0633\u0628), 'practical_and_table' (\u062A\u062C\u0631\u0628\u0629 \u0639\u0645\u0644\u064A\u0629 \u0648\u062C\u062F\u0648\u0644 \u0642\u064A\u0627\u0633\u0627\u062A), or 'interactive_reasoning' (\u0627\u0633\u062A\u0646\u062A\u0627\u062C \u0648\u062A\u0637\u0628\u064A\u0642 \u062A\u0641\u0627\u0639\u0644\u064A)"
-                        },
-                        lawOrFormula: {
-                          type: import_genai.Type.STRING,
-                          description: "The mathematical formula, function, or scientific law applied (e.g. 'V = I \xD7 R' or 'f(x) = ax\xB2 + bx + c' or 'F = m \xD7 a')"
-                        },
-                        diagramSvg: {
-                          type: import_genai.Type.STRING,
-                          description: "If the question tests a graph, function curve, circuit, geometric figure, or mechanism, provide a clean inline SVG (<svg viewBox='0 0 360 160' class='exam-diagram' xmlns='http://www.w3.org/2000/svg'>...</svg>) with axes, arrows, and labels."
-                        },
-                        tableHtml: {
-                          type: import_genai.Type.STRING,
-                          description: "If the question is based on experimental data, measurements, truth tables, or coordinates, provide a clean HTML table (<table class='exam-table'>...</table>) with header and data rows."
-                        },
-                        options: {
-                          type: import_genai.Type.ARRAY,
-                          items: { type: import_genai.Type.STRING }
-                        },
-                        optionsAr: {
-                          type: import_genai.Type.ARRAY,
-                          items: { type: import_genai.Type.STRING }
-                        },
-                        optionsEn: {
-                          type: import_genai.Type.ARRAY,
-                          items: { type: import_genai.Type.STRING }
-                        },
-                        correctAnswer: { type: import_genai.Type.STRING },
-                        correctIndex: { type: import_genai.Type.INTEGER },
-                        explanation: { type: import_genai.Type.STRING },
-                        explanationAr: { type: import_genai.Type.STRING },
-                        explanationEn: { type: import_genai.Type.STRING },
-                        points: { type: import_genai.Type.NUMBER }
-                      },
-                      required: ["number", "question", "options"]
-                    }
-                  }
-                },
-                required: ["examTitle", "extractedQuestions", "summary"]
-              }
+    inputBlocks.push({ type: "text", text: promptText });
+    const examJsonSchema = {
+      type: "object",
+      properties: {
+        examTitle: {
+          type: "string",
+          description: "Title of the exam detected from the image/file topic"
+        },
+        detectedSubject: {
+          type: "string",
+          description: "Detected subject (e.g. Mathematics, Chemistry, Physics, English, Arabic, History)"
+        },
+        keyFormulas: {
+          type: "array",
+          description: "2 to 4 key mathematical or physical formulas, laws, or core rules strictly relevant to this exam's lesson. If the subject has no formulas, return [].",
+          items: {
+            type: "object",
+            properties: {
+              titleAr: { type: "string", description: "Title of the law in Arabic" },
+              titleEn: { type: "string", description: "Title in English" },
+              formula: { type: "string", description: "Formula or equation" }
+            },
+            required: ["titleAr", "formula"]
+          }
+        },
+        detectedLanguage: {
+          type: "string",
+          description: "The code language, e.g., html, python, javascript, json"
+        },
+        suggestedFileName: {
+          type: "string",
+          description: "Suggested file name with extension, e.g. exam_quiz.html or exam.py"
+        },
+        summary: {
+          type: "string",
+          description: "A friendly Arabic summary explaining that questions were generated 100% from the image/file only, highlighting the variety of problems, functions, and laws"
+        },
+        extractedQuestions: {
+          type: "array",
+          description: "Comprehensive list of questions covering quantitative problems, functions, graphs, tables, and laws",
+          items: {
+            type: "object",
+            properties: {
+              number: { type: "integer" },
+              question: { type: "string" },
+              questionAr: { type: "string" },
+              questionEn: { type: "string" },
+              type: { type: "string", description: "mcq, true_false, essay, or coding" },
+              category: {
+                type: "string",
+                description: "Category: 'problem_and_law', 'function_and_graph', 'practical_and_table', or 'interactive_reasoning'"
+              },
+              lawOrFormula: {
+                type: "string",
+                description: "The mathematical formula, function, or scientific law applied"
+              },
+              diagramSvg: {
+                type: "string",
+                description: "Compact inline SVG (<svg viewBox='0 0 360 150' class='exam-diagram' xmlns='http://www.w3.org/2000/svg'>...</svg>) with axes, arrows, and labels (under 1100 chars)."
+              },
+              tableHtml: {
+                type: "string",
+                description: "Clean HTML table (<table class='exam-table'>...</table>) with header and data rows."
+              },
+              options: {
+                type: "array",
+                items: { type: "string" }
+              },
+              optionsAr: {
+                type: "array",
+                items: { type: "string" }
+              },
+              optionsEn: {
+                type: "array",
+                items: { type: "string" }
+              },
+              correctAnswer: { type: "string" },
+              correctIndex: { type: "integer" },
+              explanation: { type: "string" },
+              explanationAr: { type: "string" },
+              explanationEn: { type: "string" },
+              points: { type: "number" }
+            },
+            required: ["number", "question", "options"]
+          }
+        }
+      },
+      required: ["examTitle", "extractedQuestions", "summary"]
+    };
+    const attempts = [
+      { model: "gemini-helium", thinkingLevel: "low", timeoutMs: 8e4 },
+      { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 7e4 },
+      { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 8e4 }
+    ];
+    const runWithTimeout = async (promise, timeoutMs, label) => {
+      let timer;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error(`Timeout after ${Math.round(timeoutMs / 1e3)}s on ${label}`));
+            }, timeoutMs);
+          })
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    let lastError = null;
+    let rawText = "";
+    onStage?.("generating");
+    for (const cfg of attempts) {
+      try {
+        console.log(`[Hesham Exam AI] Generating with ${cfg.model} (thinking=${cfg.thinkingLevel}, timeout=${Math.round(cfg.timeoutMs / 1e3)}s)...`);
+        const interaction = await runWithTimeout(
+          ai.interactions.create({
+            model: cfg.model,
+            system_instruction: systemPrompt,
+            input: inputBlocks,
+            store: false,
+            generation_config: {
+              thinking_level: cfg.thinkingLevel
+            },
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: examJsonSchema
             }
-          });
-          if (response && response.text) {
-            console.log(`[Hesham Exam AI] Question extraction successful with model: ${modelName}`);
-            break;
-          }
-        } catch (err) {
-          lastError = err;
-          const statusCode = err?.status || err?.code || 0;
-          console.log(`[Hesham Exam AI] Model ${modelName} returned error (${statusCode}): ${err?.message || err}, switching to fallback model...`);
-          if (isTransientModelError(err)) {
-            await new Promise((resolve) => setTimeout(resolve, 300));
-          }
+          }),
+          cfg.timeoutMs,
+          `${cfg.model}/${cfg.thinkingLevel}`
+        );
+        const textOut = typeof interaction?.output_text === "string" ? interaction.output_text.trim() : "";
+        if (textOut) {
+          rawText = textOut;
+          console.log(`[Hesham Exam AI] Exam generation succeeded with ${cfg.model} (thinking=${cfg.thinkingLevel})`);
+          break;
+        }
+        lastError = new Error(`Empty output from ${cfg.model}`);
+      } catch (err) {
+        lastError = err;
+        const statusCode = err?.status || err?.code || 0;
+        console.log(`[Hesham Exam AI] Attempt ${cfg.model}/${cfg.thinkingLevel} failed (${statusCode}): ${err?.message || err}`);
+        if (isTransientModelError(err)) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
         }
       }
-      let parsedData = null;
-      if (response && response.text) {
-        const rawText = response.text || "";
-        try {
-          parsedData = JSON.parse(rawText);
-        } catch (parseErr) {
-          console.error("Failed to parse JSON response from Gemini, falling back to regex extraction", parseErr);
-          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
+    }
+    let parsedData = null;
+    if (rawText) {
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+      try {
+        parsedData = JSON.parse(cleaned);
+      } catch (parseErr) {
+        console.error("Failed to parse JSON response from Gemini, falling back to regex extraction", parseErr);
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
             parsedData = JSON.parse(jsonMatch[0]);
+          } catch (innerErr) {
+            console.error("Fallback JSON parse also failed:", innerErr);
           }
         }
       }
-      if (!parsedData || !parsedData.extractedQuestions || parsedData.extractedQuestions.length === 0) {
-        return res.status(422).json({
-          success: false,
-          error: lastError?.message ? `\u062A\u0639\u0630\u0631 \u062A\u062D\u0644\u064A\u0644 \u0627\u0644\u0645\u0644\u0641/\u0627\u0644\u0635\u0648\u0631\u0629 \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A (${lastError.message}). \u064A\u0631\u062C\u0649 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649 \u0623\u0648 \u0627\u0644\u062A\u0623\u0643\u062F \u0645\u0646 \u0648\u0636\u0648\u062D \u0627\u0644\u0635\u0648\u0631\u0629/\u0627\u0644\u0646\u0635\u060C \u062D\u064A\u062B \u064A\u0645\u0646\u0639 \u0627\u0644\u0646\u0638\u0627\u0645 \u062A\u0648\u0644\u064A\u062F \u0623\u064A \u0623\u0633\u0626\u0644\u0629 \u062C\u0627\u0647\u0632\u0629 \u0645\u0646 \u062E\u0627\u0631\u062C \u0627\u0644\u0645\u0631\u0641\u0642\u0627\u062A.` : "\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0623\u0648 \u0645\u062D\u0627\u0643\u0627\u0629 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0645\u0646 \u0627\u0644\u0645\u0631\u0641\u0642\u0627\u062A. \u064A\u0631\u062C\u0649 \u0627\u0644\u062A\u0623\u0643\u062F \u0645\u0646 \u0648\u0636\u0648\u062D \u0627\u0644\u0635\u0648\u0631\u0629 \u0623\u0648 \u0627\u0644\u0645\u0644\u0641 \u0623\u0648 \u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0631\u0641\u0642 \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u062C\u062F\u062F\u0627\u064B."
+    }
+    if (!parsedData || !parsedData.extractedQuestions || parsedData.extractedQuestions.length === 0) {
+      return {
+        ok: false,
+        status: 422,
+        error: lastError?.message ? `\u062A\u0639\u0630\u0631 \u062A\u062D\u0644\u064A\u0644 \u0627\u0644\u0645\u0644\u0641/\u0627\u0644\u0635\u0648\u0631\u0629 \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A (${lastError.message}). \u064A\u0631\u062C\u0649 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649 \u0623\u0648 \u0627\u0644\u062A\u0623\u0643\u062F \u0645\u0646 \u0648\u0636\u0648\u062D \u0627\u0644\u0635\u0648\u0631\u0629/\u0627\u0644\u0646\u0635\u060C \u062D\u064A\u062B \u064A\u0645\u0646\u0639 \u0627\u0644\u0646\u0638\u0627\u0645 \u062A\u0648\u0644\u064A\u062F \u0623\u064A \u0623\u0633\u0626\u0644\u0629 \u062C\u0627\u0647\u0632\u0629 \u0645\u0646 \u062E\u0627\u0631\u062C \u0627\u0644\u0645\u0631\u0641\u0642\u0627\u062A.` : "\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0623\u0648 \u0645\u062D\u0627\u0643\u0627\u0629 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0645\u0646 \u0627\u0644\u0645\u0631\u0641\u0642\u0627\u062A. \u064A\u0631\u062C\u0649 \u0627\u0644\u062A\u0623\u0643\u062F \u0645\u0646 \u0648\u0636\u0648\u062D \u0627\u0644\u0635\u0648\u0631\u0629 \u0623\u0648 \u0627\u0644\u0645\u0644\u0641 \u0623\u0648 \u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0631\u0641\u0642 \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u062C\u062F\u062F\u0627\u064B."
+      };
+    }
+    onStage?.("finalizing");
+    parsedData.generationMode = generationMode;
+    const finalMeta = resolveExamTitleAndGrade({
+      examTitle: parsedData.examTitle || examTitle,
+      instructions: instructions || "",
+      examText: examText || ""
+    });
+    parsedData.examTitle = finalMeta.title;
+    const normalizedQuestions = normalizeQuestions(parsedData.extractedQuestions || [], questionCount, {
+      topicHint: `${finalMeta.title} ${finalMeta.subheading} ${instructions || ""} ${examText || ""}`,
+      examTitle: finalMeta.title,
+      grade: finalMeta.grade,
+      subject: finalMeta.subject
+    });
+    parsedData.extractedQuestions = normalizedQuestions;
+    parsedData.generatedCode = hydrateExamCodeWithQuestions({
+      baseTemplate: effectiveTemplate,
+      generatedCode: "",
+      questions: normalizedQuestions,
+      meta: {
+        examTitle: finalMeta.title,
+        durationMinutes: durationMinutes || 30,
+        questionCount: normalizedQuestions.length,
+        difficulty,
+        solveQuestions,
+        detectedSubject: finalMeta.subheading,
+        keyFormulas: parsedData.keyFormulas
+      }
+    });
+    if (!parsedData.summary) {
+      parsedData.summary = `\u062A\u0645 \u0628\u0646\u062C\u0627\u062D \u062A\u0648\u0644\u064A\u062F \u0627\u0645\u062A\u062D\u0627\u0646 \u0645\u062D\u0627\u0643\u064D \u0643\u0627\u0645\u0644 (${normalizedQuestions.length} \u0623\u0633\u0626\u0644\u0629) \u0644\u0640 "${finalMeta.title}" (${finalMeta.subheading}) \u0628\u0646\u0627\u0621\u064B \u0639\u0644\u0649 \u0627\u0644\u0645\u0648\u0627\u062F \u0648\u0627\u0644\u0645\u0644\u0627\u062D\u0638\u0627\u062A \u0627\u0644\u0645\u0642\u062F\u0645\u0629.`;
+    }
+    return { ok: true, data: parsedData };
+  } catch (err) {
+    console.error("Error generating exam code:", err);
+    return {
+      ok: false,
+      status: 500,
+      error: err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u0623\u062B\u0646\u0627\u0621 \u0645\u0639\u0627\u0644\u062C\u0629 \u0627\u0644\u0635\u0648\u0631\u0629 \u0648\u062A\u0648\u0644\u064A\u062F \u0643\u0648\u062F \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646."
+    };
+  }
+}
+app.post(
+  [
+    "/api/generate-exam-code/start",
+    "/api/generate-exam-code/start/",
+    "/Records/api/generate-exam-code/start",
+    "/Records/api/generate-exam-code/start/",
+    "/Hesham-Exam/api/generate-exam-code/start",
+    "/Hesham-Exam/api/generate-exam-code/start/"
+  ],
+  (req, res) => {
+    pruneOldExamJobs();
+    const body = req.body || {};
+    const hasImages = Array.isArray(body.images) && body.images.length > 0;
+    const hasText = typeof body.examText === "string" && body.examText.trim().length > 0;
+    if (!hasImages && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error: "\u0627\u0644\u0631\u062C\u0627\u0621 \u0631\u0641\u0639 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0623\u0648 \u0643\u062A\u0627\u0628\u0629 \u0646\u0635 \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0648\u0627\u0644\u0623\u0633\u0626\u0644\u0629 (Please provide at least one image, document, or exam text)."
+      });
+    }
+    const jobId = `exj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now
+    };
+    examCodeJobs.set(jobId, job);
+    generateExamCodePayload(body, req.headers.authorization, (stage) => {
+      const current = examCodeJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    }).then((result) => {
+      const current = examCodeJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      if (result.ok) {
+        current.status = "done";
+        current.stage = "done";
+        current.data = result.data;
+      } else {
+        const failure = result;
+        current.status = "error";
+        current.stage = "error";
+        current.error = failure.error;
+        current.statusCode = failure.status;
+      }
+    }).catch((err) => {
+      console.error("Error in background exam generation job:", err);
+      const current = examCodeJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      current.status = "error";
+      current.stage = "error";
+      current.statusCode = 500;
+      current.error = err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u063A\u064A\u0631 \u0645\u062A\u0648\u0642\u0639 \u0623\u062B\u0646\u0627\u0621 \u062A\u0648\u0644\u064A\u062F \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646.";
+    });
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing"
+    });
+  }
+);
+app.get(
+  [
+    "/api/generate-exam-code/status/:jobId",
+    "/api/generate-exam-code/status/:jobId/",
+    "/Records/api/generate-exam-code/status/:jobId",
+    "/Records/api/generate-exam-code/status/:jobId/",
+    "/Hesham-Exam/api/generate-exam-code/status/:jobId",
+    "/Hesham-Exam/api/generate-exam-code/status/:jobId/"
+  ],
+  (req, res) => {
+    pruneOldExamJobs();
+    const job = examCodeJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0637\u0644\u0628 \u062A\u0648\u0644\u064A\u062F \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646 \u0623\u0648 \u0627\u0646\u062A\u0647\u062A \u0635\u0644\u0627\u062D\u064A\u062A\u0647. \u064A\u0631\u062C\u0649 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649."
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : void 0,
+      error: job.status === "error" ? job.error : void 0
+    });
+  }
+);
+app.post(
+  [
+    "/api/generate-exam-code",
+    "/api/generate-exam-code/",
+    "/Records/api/generate-exam-code",
+    "/Records/api/generate-exam-code/",
+    "/Hesham-Exam/api/generate-exam-code",
+    "/Hesham-Exam/api/generate-exam-code/"
+  ],
+  async (req, res) => {
+    const result = await generateExamCodePayload(req.body, req.headers.authorization);
+    if (result.ok) {
+      return res.json({ success: true, data: result.data });
+    }
+    const failure = result;
+    return res.status(failure.status).json({ success: false, error: failure.error });
+  }
+);
+var lessonSummaryJobs = /* @__PURE__ */ new Map();
+var LESSON_JOB_TTL_MS = 30 * 60 * 1e3;
+function pruneOldLessonJobs() {
+  const now = Date.now();
+  for (const [id, job] of lessonSummaryJobs.entries()) {
+    if (now - job.updatedAt > LESSON_JOB_TTL_MS) {
+      lessonSummaryJobs.delete(id);
+    }
+  }
+}
+function decodeXmlEntities(input) {
+  return input.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+    const code = parseInt(hex, 16);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  }).replace(/&#(\d+);/g, (_m, dec) => {
+    const code = parseInt(dec, 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  });
+}
+function extractWordXmlText(xml) {
+  if (!xml) return "";
+  let s = xml.replace(/<w:tab\b[^>]*\/>/g, "	").replace(/<w:br\b[^>]*\/>/g, "\n").replace(/<w:cr\b[^>]*\/>/g, "\n").replace(/<\/w:tc>/g, " | ").replace(/<\/w:tr>/g, "\n").replace(/<\/w:p>/g, "\n");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeXmlEntities(s);
+  return s.split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").replace(/^\|+|\|+$/g, "").trim()).filter(Boolean).join("\n");
+}
+function extractSlideXmlText(xml) {
+  if (!xml) return "";
+  let s = xml.replace(/<a:tab\b[^>]*\/>/g, "	").replace(/<a:br\b[^>]*\/>/g, "\n").replace(/<\/a:tc>/g, " | ").replace(/<\/a:tr>/g, "\n").replace(/<\/a:p>/g, "\n");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeXmlEntities(s);
+  return s.split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").replace(/^\|+|\|+$/g, "").trim()).filter(Boolean).join("\n");
+}
+async function extractTextFromDocx(buffer) {
+  const zip = await import_jszip.default.loadAsync(buffer);
+  const parts = [];
+  const mainXml = zip.file("word/document.xml");
+  if (mainXml) {
+    const content = await mainXml.async("string");
+    const text = extractWordXmlText(content);
+    if (text) parts.push(text);
+  }
+  const extraFiles = Object.keys(zip.files).filter((name) => /^word\/(footnotes|endnotes)\.xml$/i.test(name)).sort();
+  for (const fname of extraFiles) {
+    const content = await zip.file(fname)?.async("string");
+    if (content) {
+      const text = extractWordXmlText(content);
+      if (text) parts.push(text);
+    }
+  }
+  return parts.join("\n\n").trim();
+}
+async function extractTextFromPptx(buffer) {
+  const zip = await import_jszip.default.loadAsync(buffer);
+  const slideEntries = Object.keys(zip.files).map((name) => {
+    const match = name.match(/^ppt\/slides\/slide(\d+)\.xml$/i);
+    return match ? { name, num: parseInt(match[1], 10) } : null;
+  }).filter((x) => Boolean(x)).sort((a, b) => a.num - b.num);
+  const slideBlocks = [];
+  for (const entry of slideEntries) {
+    const slideXml = await zip.file(entry.name)?.async("string");
+    const slideText = slideXml ? extractSlideXmlText(slideXml) : "";
+    let notesText = "";
+    const notesFile = zip.file(`ppt/notesSlides/notesSlide${entry.num}.xml`);
+    if (notesFile) {
+      const notesXml = await notesFile.async("string");
+      notesText = extractSlideXmlText(notesXml).split("\n").filter((line) => !/^\d+$/.test(line.trim())).join("\n").trim();
+    }
+    if (slideText || notesText) {
+      let block = `--- \u0627\u0644\u0634\u0631\u064A\u062D\u0629 ${entry.num} (Slide ${entry.num}) ---
+${slideText}`;
+      if (notesText) {
+        block += `
+[\u0645\u0644\u0627\u062D\u0638\u0627\u062A \u0627\u0644\u0634\u0631\u062D / Speaker Notes]:
+${notesText}`;
+      }
+      slideBlocks.push(block.trim());
+    }
+  }
+  return slideBlocks.join("\n\n").trim();
+}
+function extractReadableLegacyOfficeText(buffer) {
+  const utf16Text = buffer.toString("utf16le");
+  const utf16Chunks = utf16Text.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FFA-Za-z0-9][^\x00-\x08\x0B\x0C\x0E-\x1F\uFFFD]{6,}/g) || [];
+  const filteredUtf16 = utf16Chunks.map((c) => c.replace(/\s+/g, " ").trim()).filter((c) => {
+    if (c.length < 10) return false;
+    const letters = (c.match(/[\u0600-\u06FFA-Za-z]/g) || []).length;
+    return letters / c.length >= 0.45 && !/(Microsoft|Times New Roman|Calibri|Normal\.dotm|Root Entry|WordDocument)/i.test(c);
+  });
+  if (filteredUtf16.join(" ").length >= 120) {
+    return Array.from(new Set(filteredUtf16)).join("\n").slice(0, 6e4).trim();
+  }
+  const latinText = buffer.toString("utf8");
+  const utf8Chunks = latinText.match(/[\u0600-\u06FFA-Za-z0-9][^\x00-\x08\x0B\x0C\x0E-\x1F\uFFFD]{10,}/g) || [];
+  const filteredUtf8 = utf8Chunks.map((c) => c.replace(/\s+/g, " ").trim()).filter((c) => {
+    const letters = (c.match(/[\u0600-\u06FFA-Za-z]/g) || []).length;
+    return letters / c.length >= 0.5 && !/(Microsoft|Calibri|Arial|Content_Types|rels)/i.test(c);
+  });
+  return Array.from(new Set(filteredUtf8)).join("\n").slice(0, 6e4).trim();
+}
+async function generateLessonSummaryPayload(body, onStage) {
+  const {
+    files = [],
+    // Array of { name?: string; mimeType: string; data: string (base64 or data URL) }
+    lessonText = "",
+    lessonTitle = "",
+    subject = "",
+    grade = "",
+    term = "",
+    teacherName = "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645",
+    language = "ar",
+    // 'ar' | 'en' | 'bilingual'
+    depth = "detailed",
+    // 'standard' | 'detailed' | 'comprehensive'
+    includeFormulas = true,
+    includeComparison = true,
+    includeExamples = true,
+    includeQuiz = true,
+    extraInstructions = ""
+  } = body || {};
+  const hasFiles = Array.isArray(files) && files.length > 0;
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+  if (!hasFiles && !hasText) {
+    return {
+      ok: false,
+      status: 400,
+      error: language === "en" ? "Please upload at least one lesson file (PDF/image/text) or paste lesson content." : "\u064A\u0631\u062C\u0649 \u0631\u0641\u0639 \u0645\u0644\u0641 \u0627\u0644\u062F\u0631\u0633 (PDF \u0623\u0648 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0646\u0635\u064A) \u0623\u0648 \u0644\u0635\u0642 \u0646\u0635 \u0627\u0644\u062F\u0631\u0633 \u0623\u0648\u0644\u0627\u064B."
+    };
+  }
+  onStage?.("analyzing");
+  const ai = getGeminiClient();
+  const depthConfig = depth === "comprehensive" ? {
+    pagesTarget: "12 to 16+ full A4 pages",
+    sectionsCount: "7 to 8 deeply detailed chapters",
+    paragraphsPerSection: "3 to 4 rich pedagogical paragraphs per chapter",
+    keyPointsPerSection: "5 to 6 concise takeaways per chapter",
+    definitionsPerSection: "2 to 4 key terms with definitions & examples",
+    formulasCount: "6 to 8",
+    tablesCount: "2 to 3",
+    examplesCount: "6",
+    quizCount: "12",
+    mistakesCount: "6 to 8",
+    recapCount: "10"
+  } : depth === "standard" ? {
+    pagesTarget: "6 to 8 full A4 pages",
+    sectionsCount: "3 to 4 clear chapters",
+    paragraphsPerSection: "2 to 3 clear pedagogical paragraphs per chapter",
+    keyPointsPerSection: "4 takeaways per chapter",
+    definitionsPerSection: "2 key terms per chapter when relevant",
+    formulasCount: "3 to 4",
+    tablesCount: "1",
+    examplesCount: "2 to 3",
+    quizCount: "6",
+    mistakesCount: "4",
+    recapCount: "6"
+  } : {
+    pagesTarget: "9 to 12 full A4 pages",
+    sectionsCount: "5 to 6 rich chapters",
+    paragraphsPerSection: "2 to 3 rich pedagogical paragraphs per chapter",
+    keyPointsPerSection: "4 to 5 concise takeaways per chapter",
+    definitionsPerSection: "2 to 3 key terms per chapter",
+    formulasCount: "5 to 6",
+    tablesCount: "2",
+    examplesCount: "4",
+    quizCount: "8 to 10",
+    mistakesCount: "5 to 6",
+    recapCount: "8"
+  };
+  const languageRule = language === "en" ? "Write ALL content strictly in clear, polished academic English (keep mathematical formulas and scientific symbols in standard notation)." : language === "bilingual" ? "\u0627\u0643\u062A\u0628 \u0627\u0644\u0634\u0631\u062D \u0627\u0644\u0631\u0626\u064A\u0633\u064A \u0628\u0644\u063A\u0629 \u0639\u0631\u0628\u064A\u0629 \u0641\u0635\u062D\u0649 \u062A\u0639\u0644\u064A\u0645\u064A\u0629 \u0633\u0644\u064A\u0645\u0629 \u0648\u062F\u0642\u064A\u0642\u0629 \u0646\u062D\u0648\u064A\u0627\u064B \u0648\u0625\u0645\u0644\u0627\u0626\u064A\u0627\u064B \u0648\u062E\u0627\u0644\u064A\u0629 \u0645\u0646 \u0627\u0644\u062A\u0631\u062C\u0645\u0629 \u0627\u0644\u062D\u0631\u0641\u064A\u0629 \u0627\u0644\u0631\u0643\u064A\u0643\u0629\u060C \u0645\u0639 \u0625\u062F\u0631\u0627\u062C \u0627\u0644\u0645\u0635\u0637\u0644\u062D\u0627\u062A \u0627\u0644\u0639\u0644\u0645\u064A\u0629 \u0627\u0644\u0625\u0646\u062C\u0644\u064A\u0632\u064A\u0629 \u0627\u0644\u062F\u0642\u064A\u0642\u0629 \u0648\u0627\u0644\u0642\u0648\u0627\u0646\u064A\u0646 \u0628\u064A\u0646 \u0642\u0648\u0633\u064A\u0646 \u0628\u0634\u0643\u0644 \u0645\u0646\u0633\u0651\u0642\u060C \u0648\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0639\u0644\u0627\u0645\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0645 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 (\u060C \u061B \u061F .)." : "\u0627\u0643\u062A\u0628 \u062C\u0645\u064A\u0639 \u0627\u0644\u0645\u062D\u062A\u0648\u064A\u0627\u062A \u0628\u0627\u0644\u0644\u063A\u0629 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0641\u0635\u062D\u0649 \u0627\u0644\u062A\u0639\u0644\u064A\u0645\u064A\u0629 \u0627\u0644\u0633\u0644\u064A\u0645\u0629 \u0646\u062D\u0648\u064A\u0627\u064B \u0648\u0625\u0645\u0644\u0627\u0626\u064A\u0627\u064B \u0648\u0628\u0623\u0633\u0644\u0648\u0628 \u0639\u0631\u0628\u064A \u0623\u0635\u064A\u0644 \u0648\u0627\u0636\u062D \u0648\u0645\u0628\u0633\u0651\u0637 \u0628\u0639\u064A\u062F \u0639\u0646 \u0627\u0644\u062A\u0631\u062C\u0645\u0629 \u0627\u0644\u062D\u0631\u0641\u064A\u0629 \u0623\u0648 \u0627\u0644\u0631\u0643\u0627\u0643\u0629. \u0627\u0633\u062A\u062E\u062F\u0645 \u0639\u0644\u0627\u0645\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0645 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 (\u060C \u061B \u061F .)\u060C \u0648\u0627\u062C\u0639\u0644 \u0627\u0644\u0639\u0646\u0627\u0648\u064A\u0646 \u0648\u0627\u0644\u0641\u0642\u0631\u0627\u062A \u0645\u062A\u0645\u0627\u0633\u0643\u0629 \u0648\u0645\u0642\u0631\u0648\u0621\u0629 \u0628\u0633\u0644\u0627\u0633\u0629 \u0644\u0644\u0637\u0627\u0644\u0628\u060C \u0645\u0639 \u0625\u0628\u0642\u0627\u0621 \u0627\u0644\u0642\u0648\u0627\u0646\u064A\u0646 \u0648\u0627\u0644\u0645\u0639\u0627\u062F\u0644\u0627\u062A \u0648\u0627\u0644\u0631\u0645\u0648\u0632 \u0627\u0644\u0639\u0644\u0645\u064A\u0629 \u0628\u0627\u0644\u0635\u064A\u063A\u0629 \u0627\u0644\u0642\u064A\u0627\u0633\u064A\u0629 \u0627\u0644\u0648\u0627\u0636\u062D\u0629 (\u0645\u062B\u0644 F = m\xB7a \u0623\u0648 H\u2082O) \u062F\u0648\u0646 \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0623\u0648\u0627\u0645\u0631 LaTeX \u0627\u0644\u062E\u0627\u0645\u060C \u0648\u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0635\u0637\u0644\u062D \u0627\u0644\u0625\u0646\u062C\u0644\u064A\u0632\u064A \u0627\u0644\u0639\u0644\u0645\u064A \u0628\u064A\u0646 \u0642\u0648\u0633\u064A\u0646 \u0641\u0642\u0637 \u0639\u0646\u062F \u0627\u0644\u062D\u0627\u062C\u0629 \u0627\u0644\u062A\u0639\u0644\u064A\u0645\u064A\u0629.";
+  const systemInstruction = `You are an elite curriculum designer and master educator helping ${teacherName || "the teacher"} transform an uploaded lesson into a comprehensive, publication-grade, multi-page PDF study booklet (${depthConfig.pagesTarget}).
+
+CORE MANDATE:
+- Produce a thorough, student-friendly, exam-ready study summary grounded 100% in the uploaded lesson file(s) and text. Do NOT write a short overview or skim over details \u2014 cover every major concept, sub-topic, rule, relationship, derivation, and application present in the lesson so students can rely on this PDF to master the full lesson!
+- ${languageRule}
+- Format mathematical and scientific expressions using clean Unicode symbols (\xD7, \xF7, \xB1, \u2248, \u2260, \u2264, \u2265, \u2192, \u221A, \u0394, \u03B8, \u03C0, \u03A9, \u03BC, \u03BB, \xB2, \xB3, \xBD, \u03A3, \u222B) instead of raw LaTeX backslashes like \\frac or \\sqrt so they render cleanly in PDF print typography.
+- Respect the exact requested counts and structure:
+  * sections: ${depthConfig.sectionsCount}. Each section MUST include ${depthConfig.paragraphsPerSection}, ${depthConfig.keyPointsPerSection}, ${depthConfig.definitionsPerSection}, and a helpful callout (tip / warning / important / exam_note).
+  * formulas: ${includeFormulas ? `${depthConfig.formulasCount} core laws, rules, or principles (for non-math subjects, include core grammatical/scientific/conceptual rules).` : "empty array []"}
+  * comparisonTables: ${includeComparison ? `${depthConfig.tablesCount} insightful structured comparison or classification tables (at least 3 columns and 3-5 rows each).` : "empty array []"}
+  * workedExamples: ${includeExamples ? `${depthConfig.examplesCount} fully solved step-by-step examples/applications covering easy to challenging scenarios.` : "empty array []"}
+  * practiceQuestions: ${includeQuiz ? `${depthConfig.quizCount} diverse exam-style practice questions (mix of mcq with 4 options, short_answer, and true_false) with accurate correctAnswer and clear explanation.` : "empty array []"}
+  * commonMistakes: ${depthConfig.mistakesCount} common student mistakes with clear corrections.
+  * quickRecap: ${depthConfig.recapCount} crisp exam-night bullet points.
+  * studyPlan: 4 actionable steps for studying and mastering this lesson.
+- Auto-detect the exact lesson title, subject, and grade level from the uploaded material if not provided by the teacher.`;
+  const inputBlocks = [];
+  if (hasText) {
+    inputBlocks.push({
+      type: "text",
+      text: `=== LESSON TEXT / NOTES PROVIDED BY TEACHER ===
+${lessonText.trim()}`
+    });
+  }
+  if (hasFiles) {
+    for (const f of files) {
+      let base64Data = String(f?.data || "");
+      if (base64Data.includes(",")) {
+        base64Data = base64Data.split(",")[1];
+      }
+      if (!base64Data) continue;
+      const mimeType = String(f?.mimeType || "").toLowerCase();
+      const fileName = String(f?.name || "lesson-file");
+      const lowerName = fileName.toLowerCase();
+      if (mimeType.startsWith("text/") || lowerName.endsWith(".md") || lowerName.endsWith(".txt") || lowerName.endsWith(".csv")) {
+        try {
+          const decoded = Buffer.from(base64Data, "base64").toString("utf-8");
+          if (decoded.trim()) {
+            inputBlocks.push({
+              type: "text",
+              text: `=== ATTACHED LESSON TEXT FILE (${fileName}) ===
+${decoded.slice(0, 8e4)}`
+            });
+          }
+          continue;
+        } catch {
+        }
+      }
+      if (lowerName.endsWith(".docx") || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromDocx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Could not extract readable text from "${fileName}". If it contains only scanned images, please save it as PDF and re-upload.` : `\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0646\u0635 \u0645\u0642\u0631\u0648\u0621 \u0645\u0646 \u0645\u0644\u0641 \u0648\u0648\u0631\u062F "${fileName}". \u0625\u0630\u0627 \u0643\u0627\u0646 \u0627\u0644\u0645\u0644\u0641 \u064A\u062D\u062A\u0648\u064A \u0639\u0644\u0649 \u0635\u0648\u0631 \u0641\u0642\u0637\u060C \u064A\u0631\u062C\u0649 \u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u0648\u0625\u0639\u0627\u062F\u0629 \u0631\u0641\u0639\u0647.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED WORD DOCUMENT (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch (err) {
+          console.error("DOCX parse error:", err);
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read Word file "${fileName}". Please make sure it is not password-protected or corrupted, or export it as PDF.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0645\u0644\u0641 \u0648\u0648\u0631\u062F "${fileName}". \u062A\u0623\u0643\u062F \u0623\u0646\u0647 \u063A\u064A\u0631 \u0645\u062D\u0645\u064A \u0628\u0643\u0644\u0645\u0629 \u0645\u0631\u0648\u0631 \u0623\u0648 \u0627\u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u062B\u0645 \u0623\u0639\u062F \u0631\u0641\u0639\u0647.`
+          };
+        }
+      }
+      if (lowerName.endsWith(".pptx") || mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromPptx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Could not extract readable text from "${fileName}". If the slides contain only images, please export the presentation as PDF and re-upload.` : `\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0646\u0635 \u0645\u0642\u0631\u0648\u0621 \u0645\u0646 \u0639\u0631\u0636 \u0628\u0627\u0648\u0631\u0628\u0648\u064A\u0646\u062A "${fileName}". \u0625\u0630\u0627 \u0643\u0627\u0646\u062A \u0627\u0644\u0634\u0631\u0627\u0626\u062D \u0639\u0628\u0627\u0631\u0629 \u0639\u0646 \u0635\u0648\u0631 \u0641\u0642\u0637\u060C \u064A\u0631\u062C\u0649 \u062A\u0635\u062F\u064A\u0631 \u0627\u0644\u0639\u0631\u0636 \u0628\u0635\u064A\u063A\u0629 PDF \u0648\u0625\u0639\u0627\u062F\u0629 \u0631\u0641\u0639\u0647.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED POWERPOINT PRESENTATION (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch (err) {
+          console.error("PPTX parse error:", err);
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read PowerPoint file "${fileName}". Please make sure it is not password-protected or corrupted, or export it as PDF.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0645\u0644\u0641 \u0628\u0627\u0648\u0631\u0628\u0648\u064A\u0646\u062A "${fileName}". \u062A\u0623\u0643\u062F \u0623\u0646\u0647 \u063A\u064A\u0631 \u0645\u062D\u0645\u064A \u0628\u0643\u0644\u0645\u0629 \u0645\u0631\u0648\u0631 \u0623\u0648 \u0635\u062F\u0651\u0631\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u062B\u0645 \u0623\u0639\u062F \u0631\u0641\u0639\u0647.`
+          };
+        }
+      }
+      if (lowerName.endsWith(".doc") || lowerName.endsWith(".ppt") || mimeType === "application/msword" || mimeType === "application/vnd.ms-powerpoint") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = extractReadableLegacyOfficeText(buf);
+          if (!extracted || extracted.length < 40) {
+            const extLabel = lowerName.endsWith(".ppt") ? "PPTX \u0623\u0648 PDF" : "DOCX \u0623\u0648 PDF";
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Legacy file "${fileName}" could not be read reliably. Please save it as ${extLabel} and try again.` : `\u0635\u064A\u063A\u0629 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0642\u062F\u064A\u0645 "${fileName}" \u0644\u0645 \u064A\u064F\u0645\u0643\u0646 \u0642\u0631\u0627\u0621\u062A\u0647\u0627 \u0628\u062F\u0642\u0629. \u064A\u0631\u062C\u0649 \u0625\u0639\u0627\u062F\u0629 \u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 ${extLabel} \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED LEGACY OFFICE DOCUMENT (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch {
+          const extLabel = lowerName.endsWith(".ppt") ? "PPTX \u0623\u0648 PDF" : "DOCX \u0623\u0648 PDF";
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read "${fileName}". Please save it as ${extLabel} and try again.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0645\u0644\u0641 "${fileName}". \u064A\u0631\u062C\u0649 \u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 ${extLabel} \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649.`
+          };
+        }
+      }
+      if (mimeType === "application/pdf" || lowerName.endsWith(".pdf")) {
+        inputBlocks.push({
+          type: "document",
+          mime_type: "application/pdf",
+          data: base64Data
+        });
+      } else if (mimeType.startsWith("image/")) {
+        inputBlocks.push({
+          type: "image",
+          mime_type: mimeType,
+          data: base64Data
         });
       }
-      parsedData.generationMode = generationMode;
-      const finalMeta = resolveExamTitleAndGrade({
-        examTitle: parsedData.examTitle || examTitle,
-        instructions: instructions || "",
-        examText: examText || ""
-      });
-      parsedData.examTitle = finalMeta.title;
-      const normalizedQuestions = normalizeQuestions(parsedData.extractedQuestions || [], questionCount, {
-        topicHint: `${finalMeta.title} ${finalMeta.subheading} ${instructions || ""} ${examText || ""}`,
-        examTitle: finalMeta.title,
-        grade: finalMeta.grade,
-        subject: finalMeta.subject
-      });
-      parsedData.extractedQuestions = normalizedQuestions;
-      parsedData.generatedCode = hydrateExamCodeWithQuestions({
-        baseTemplate: effectiveTemplate,
-        generatedCode: "",
-        questions: normalizedQuestions,
-        meta: {
-          examTitle: finalMeta.title,
-          durationMinutes: durationMinutes || 30,
-          questionCount: normalizedQuestions.length,
-          difficulty,
-          solveQuestions,
-          detectedSubject: finalMeta.subheading,
-          keyFormulas: parsedData.keyFormulas
+    }
+  }
+  inputBlocks.push({
+    type: "text",
+    text: `Please analyze all uploaded lesson material above and generate the complete structured JSON study booklet with these settings:
+- Preferred Lesson Title: ${lessonTitle?.trim() || "Auto-detect from lesson"}
+- Preferred Subject: ${subject?.trim() || "Auto-detect from lesson"}
+- Preferred Grade: ${grade?.trim() || "Auto-detect from lesson"}
+- Academic Term: ${term?.trim() || "General / Current Term"}
+- Teacher Name: ${teacherName?.trim() || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645"}
+- Depth Target: ${depth} (${depthConfig.pagesTarget})
+- Output Language: ${language}
+- Include Formulas/Rules: ${includeFormulas ? "YES" : "NO"}
+- Include Comparison Tables: ${includeComparison ? "YES" : "NO"}
+- Include Worked Examples: ${includeExamples ? "YES" : "NO"}
+- Include Practice Questions & Answer Key: ${includeQuiz ? "YES" : "NO"}
+- Additional Teacher Instructions: ${extraInstructions?.trim() || "None"}
+
+Make every explanation thorough, well-structured, accurate, and genuinely valuable for a student preparing for exams.`
+  });
+  const responseSchema = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      subtitle: { type: "string" },
+      subject: { type: "string" },
+      grade: { type: "string" },
+      estimatedReadMinutes: { type: "integer" },
+      executiveSummary: { type: "string" },
+      prerequisites: { type: "array", items: { type: "string" } },
+      objectives: { type: "array", items: { type: "string" } },
+      conceptPillars: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            summary: { type: "string" }
+          },
+          required: ["title", "summary"]
         }
-      });
-      if (!parsedData.summary) {
-        parsedData.summary = `\u062A\u0645 \u0628\u0646\u062C\u0627\u062D \u062A\u0648\u0644\u064A\u062F \u0627\u0645\u062A\u062D\u0627\u0646 \u0645\u062D\u0627\u0643\u064D \u0643\u0627\u0645\u0644 (${normalizedQuestions.length} \u0623\u0633\u0626\u0644\u0629) \u0644\u0640 "${finalMeta.title}" (${finalMeta.subheading}) \u0628\u0646\u0627\u0621\u064B \u0639\u0644\u0649 \u0627\u0644\u0645\u0648\u0627\u062F \u0648\u0627\u0644\u0645\u0644\u0627\u062D\u0638\u0627\u062A \u0627\u0644\u0645\u0642\u062F\u0645\u0629.`;
+      },
+      sections: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            number: { type: "integer" },
+            title: { type: "string" },
+            subtitle: { type: "string" },
+            coreIdea: { type: "string" },
+            paragraphs: { type: "array", items: { type: "string" } },
+            keyPoints: { type: "array", items: { type: "string" } },
+            definitions: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  term: { type: "string" },
+                  definition: { type: "string" },
+                  example: { type: "string" }
+                },
+                required: ["term", "definition"]
+              }
+            },
+            callout: {
+              type: "object",
+              properties: {
+                type: { type: "string", enum: ["tip", "warning", "important", "exam_note"] },
+                title: { type: "string" },
+                body: { type: "string" }
+              },
+              required: ["type", "title", "body"]
+            }
+          },
+          required: ["number", "title", "coreIdea", "paragraphs", "keyPoints"]
+        }
+      },
+      formulas: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            expression: { type: "string" },
+            variables: { type: "string" },
+            whenToUse: { type: "string" },
+            tip: { type: "string" }
+          },
+          required: ["name", "expression", "whenToUse"]
+        }
+      },
+      comparisonTables: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            description: { type: "string" },
+            headers: { type: "array", items: { type: "string" } },
+            rows: {
+              type: "array",
+              items: { type: "array", items: { type: "string" } }
+            }
+          },
+          required: ["title", "headers", "rows"]
+        }
+      },
+      workedExamples: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            number: { type: "integer" },
+            title: { type: "string" },
+            problem: { type: "string" },
+            given: { type: "string" },
+            required: { type: "string" },
+            steps: { type: "array", items: { type: "string" } },
+            finalAnswer: { type: "string" },
+            ideaNote: { type: "string" }
+          },
+          required: ["number", "title", "problem", "steps", "finalAnswer"]
+        }
+      },
+      practiceQuestions: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            number: { type: "integer" },
+            type: { type: "string", enum: ["mcq", "short_answer", "true_false"] },
+            difficulty: { type: "string", enum: ["easy", "medium", "hard"] },
+            question: { type: "string" },
+            options: { type: "array", items: { type: "string" } },
+            correctAnswer: { type: "string" },
+            explanation: { type: "string" }
+          },
+          required: ["number", "type", "difficulty", "question", "correctAnswer", "explanation"]
+        }
+      },
+      commonMistakes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            mistake: { type: "string" },
+            correction: { type: "string" }
+          },
+          required: ["mistake", "correction"]
+        }
+      },
+      quickRecap: { type: "array", items: { type: "string" } },
+      studyPlan: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            step: { type: "string" },
+            detail: { type: "string" }
+          },
+          required: ["step", "detail"]
+        }
       }
-      res.json({
+    },
+    required: [
+      "title",
+      "subtitle",
+      "subject",
+      "grade",
+      "estimatedReadMinutes",
+      "executiveSummary",
+      "objectives",
+      "conceptPillars",
+      "sections",
+      "commonMistakes",
+      "quickRecap",
+      "studyPlan"
+    ]
+  };
+  onStage?.("structuring");
+  let interaction = null;
+  let lastErr = null;
+  const writeTimer = setTimeout(() => onStage?.("writing"), 1e4);
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction: systemInstruction,
+          input: inputBlocks,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: responseSchema
+          }
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (isTransientModelError(err) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+          continue;
+        }
+        break;
+      }
+    }
+  } finally {
+    clearTimeout(writeTimer);
+  }
+  if (!interaction?.output_text) {
+    console.error("Lesson summary generation failed:", lastErr);
+    const msg = lastErr?.message || "Failed to generate summary from uploaded lesson.";
+    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : 500;
+    return {
+      ok: false,
+      status,
+      error: language === "en" ? `Could not summarize the lesson: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u0644\u062E\u064A\u0635 \u0627\u0644\u062F\u0631\u0633 \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
+    };
+  }
+  onStage?.("finalizing");
+  const rawText = interaction.output_text.trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+    parsed = JSON.parse(cleaned);
+  }
+  const normalized = {
+    title: lessonTitle?.trim() || parsed.title || (language === "en" ? "Lesson Summary" : "\u0645\u0644\u062E\u0635 \u0627\u0644\u062F\u0631\u0633"),
+    subtitle: parsed.subtitle || (language === "en" ? "Comprehensive Study Booklet" : "\u0645\u0630\u0643\u0631\u0629 \u0645\u0644\u062E\u0635 \u0634\u0627\u0645\u0644 \u0648\u0645\u0646\u0638\u0651\u0645 \u0644\u0644\u0645\u0631\u0627\u062C\u0639\u0629"),
+    subject: subject?.trim() || parsed.subject || (language === "en" ? "General" : "\u0645\u0627\u062F\u0629 \u0639\u0627\u0645\u0629"),
+    grade: grade?.trim() || parsed.grade || (language === "en" ? "All Grades" : "\u0639\u0627\u0645"),
+    term: term?.trim() || "",
+    language,
+    depth,
+    teacherName: teacherName?.trim() || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645",
+    estimatedReadMinutes: Number(parsed.estimatedReadMinutes) || (depth === "comprehensive" ? 45 : depth === "detailed" ? 30 : 20),
+    executiveSummary: parsed.executiveSummary || "",
+    prerequisites: Array.isArray(parsed.prerequisites) ? parsed.prerequisites : [],
+    objectives: Array.isArray(parsed.objectives) ? parsed.objectives : [],
+    conceptPillars: Array.isArray(parsed.conceptPillars) ? parsed.conceptPillars : [],
+    sections: Array.isArray(parsed.sections) ? parsed.sections.map((s, idx) => ({
+      ...s,
+      number: Number(s?.number) || idx + 1,
+      paragraphs: Array.isArray(s?.paragraphs) ? s.paragraphs : [],
+      keyPoints: Array.isArray(s?.keyPoints) ? s.keyPoints : [],
+      definitions: Array.isArray(s?.definitions) ? s.definitions : []
+    })) : [],
+    formulas: includeFormulas && Array.isArray(parsed.formulas) ? parsed.formulas : [],
+    comparisonTables: includeComparison && Array.isArray(parsed.comparisonTables) ? parsed.comparisonTables : [],
+    workedExamples: includeExamples && Array.isArray(parsed.workedExamples) ? parsed.workedExamples.map((ex, idx) => ({
+      ...ex,
+      number: Number(ex?.number) || idx + 1,
+      steps: Array.isArray(ex?.steps) ? ex.steps : []
+    })) : [],
+    practiceQuestions: includeQuiz && Array.isArray(parsed.practiceQuestions) ? parsed.practiceQuestions.map((q, idx) => ({
+      ...q,
+      number: Number(q?.number) || idx + 1,
+      options: Array.isArray(q?.options) ? q.options : []
+    })) : [],
+    commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
+    quickRecap: Array.isArray(parsed.quickRecap) ? parsed.quickRecap : [],
+    studyPlan: Array.isArray(parsed.studyPlan) ? parsed.studyPlan : [],
+    sourceFileNames: hasFiles ? files.map((f) => String(f?.name || "file")) : []
+  };
+  return { ok: true, data: normalized };
+}
+app.post(
+  [
+    "/api/generate-lesson-summary/start",
+    "/api/generate-lesson-summary/start/",
+    "/Records/api/generate-lesson-summary/start",
+    "/Records/api/generate-lesson-summary/start/"
+  ],
+  (req, res) => {
+    pruneOldLessonJobs();
+    const body = req.body || {};
+    const hasFiles = Array.isArray(body.files) && body.files.length > 0;
+    const hasText = typeof body.lessonText === "string" && body.lessonText.trim().length > 0;
+    if (!hasFiles && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error: body.language === "en" ? "Please upload at least one lesson file (PDF/image/text) or paste lesson content." : "\u064A\u0631\u062C\u0649 \u0631\u0641\u0639 \u0645\u0644\u0641 \u0627\u0644\u062F\u0631\u0633 (PDF \u0623\u0648 \u0635\u0648\u0631\u0629 \u0623\u0648 \u0645\u0644\u0641 \u0646\u0635\u064A) \u0623\u0648 \u0644\u0635\u0642 \u0646\u0635 \u0627\u0644\u062F\u0631\u0633 \u0623\u0648\u0644\u0627\u064B."
+      });
+    }
+    const jobId = `lsj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now
+    };
+    lessonSummaryJobs.set(jobId, job);
+    generateLessonSummaryPayload(body, (stage) => {
+      const current = lessonSummaryJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    }).then((result) => {
+      const current = lessonSummaryJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      if (result.ok) {
+        current.status = "done";
+        current.stage = "done";
+        current.data = result.data;
+      } else {
+        current.status = "error";
+        current.stage = "error";
+        current.error = result.error;
+        current.statusCode = result.status;
+      }
+    }).catch((err) => {
+      console.error("Error in background lesson summary job:", err);
+      const current = lessonSummaryJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      current.status = "error";
+      current.stage = "error";
+      current.statusCode = 500;
+      current.error = err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u063A\u064A\u0631 \u0645\u062A\u0648\u0642\u0639 \u0623\u062B\u0646\u0627\u0621 \u0625\u0639\u062F\u0627\u062F \u0645\u0644\u062E\u0635 \u0627\u0644\u062F\u0631\u0633.";
+    });
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing"
+    });
+  }
+);
+app.get(
+  [
+    "/api/generate-lesson-summary/status/:jobId",
+    "/api/generate-lesson-summary/status/:jobId/",
+    "/Records/api/generate-lesson-summary/status/:jobId",
+    "/Records/api/generate-lesson-summary/status/:jobId/"
+  ],
+  (req, res) => {
+    pruneOldLessonJobs();
+    const job = lessonSummaryJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0637\u0644\u0628 \u0627\u0644\u062A\u0644\u062E\u064A\u0635 \u0623\u0648 \u0627\u0646\u062A\u0647\u062A \u0635\u0644\u0627\u062D\u064A\u062A\u0647. \u064A\u0631\u062C\u0649 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629."
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : void 0,
+      error: job.status === "error" ? job.error : void 0,
+      statusCode: job.statusCode
+    });
+  }
+);
+app.post(
+  [
+    "/api/generate-lesson-summary",
+    "/api/generate-lesson-summary/",
+    "/Records/api/generate-lesson-summary",
+    "/Records/api/generate-lesson-summary/"
+  ],
+  async (req, res) => {
+    try {
+      const result = await generateLessonSummaryPayload(req.body);
+      if (result.ok) {
+        return res.json({ success: true, data: result.data });
+      }
+      return res.status(result.status || 500).json({ success: false, error: result.error || "\u062A\u0639\u0630\u0631 \u0625\u0639\u062F\u0627\u062F \u0645\u0644\u062E\u0635 \u0627\u0644\u062F\u0631\u0633." });
+    } catch (err) {
+      console.error("Error in /api/generate-lesson-summary:", err);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u063A\u064A\u0631 \u0645\u062A\u0648\u0642\u0639 \u0623\u062B\u0646\u0627\u0621 \u0625\u0639\u062F\u0627\u062F \u0645\u0644\u062E\u0635 \u0627\u0644\u062F\u0631\u0633."
+      });
+    }
+  }
+);
+var lessonVideoJobs = /* @__PURE__ */ new Map();
+function pruneOldLessonVideoJobs() {
+  const now = Date.now();
+  for (const [id, job] of lessonVideoJobs.entries()) {
+    if (now - job.updatedAt > LESSON_JOB_TTL_MS) {
+      lessonVideoJobs.delete(id);
+    }
+  }
+}
+async function extractUploadedLessonBlocks(files, lessonText, language) {
+  const inputBlocks = [];
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+  const hasFiles = Array.isArray(files) && files.length > 0;
+  if (hasText) {
+    inputBlocks.push({
+      type: "text",
+      text: `=== LESSON TEXT / NOTES PROVIDED BY TEACHER ===
+${lessonText.trim().slice(0, 8e4)}`
+    });
+  }
+  if (hasFiles) {
+    for (const f of files) {
+      let base64Data = String(f?.data || "");
+      if (base64Data.includes(",")) {
+        base64Data = base64Data.split(",")[1];
+      }
+      if (!base64Data) continue;
+      const mimeType = String(f?.mimeType || "").toLowerCase();
+      const fileName = String(f?.name || "lesson-file");
+      const lowerName = fileName.toLowerCase();
+      if (mimeType.startsWith("text/") || mimeType === "application/json" || lowerName.endsWith(".md") || lowerName.endsWith(".txt") || lowerName.endsWith(".csv") || lowerName.endsWith(".json")) {
+        try {
+          const decoded = Buffer.from(base64Data, "base64").toString("utf-8");
+          if (decoded.trim()) {
+            inputBlocks.push({
+              type: "text",
+              text: `=== ATTACHED LESSON TEXT FILE (${fileName}) ===
+${decoded.slice(0, 8e4)}`
+            });
+          }
+          continue;
+        } catch {
+        }
+      }
+      if (lowerName.endsWith(".docx") || mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromDocx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Could not extract readable text from "${fileName}". If it contains only scanned images, please save it as PDF and re-upload.` : `\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0646\u0635 \u0645\u0642\u0631\u0648\u0621 \u0645\u0646 \u0645\u0644\u0641 \u0648\u0648\u0631\u062F "${fileName}". \u0625\u0630\u0627 \u0643\u0627\u0646 \u064A\u062D\u062A\u0648\u064A \u0639\u0644\u0649 \u0635\u0648\u0631 \u0641\u0642\u0637\u060C \u064A\u0631\u062C\u0649 \u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u0648\u0625\u0639\u0627\u062F\u0629 \u0631\u0641\u0639\u0647.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED WORD DOCUMENT (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read Word file "${fileName}". Please export it as PDF and re-upload.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0645\u0644\u0641 \u0648\u0648\u0631\u062F "${fileName}". \u062A\u0623\u0643\u062F \u0623\u0646\u0647 \u063A\u064A\u0631 \u0645\u062D\u0645\u064A \u0628\u0643\u0644\u0645\u0629 \u0645\u0631\u0648\u0631 \u0623\u0648 \u0627\u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u062B\u0645 \u0623\u0639\u062F \u0631\u0641\u0639\u0647.`
+          };
+        }
+      }
+      if (lowerName.endsWith(".pptx") || mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = await extractTextFromPptx(buf);
+          if (!extracted || extracted.length < 15) {
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Could not extract readable text from "${fileName}". Please export the slides as PDF and re-upload.` : `\u062A\u0639\u0630\u0631 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0646\u0635 \u0645\u0642\u0631\u0648\u0621 \u0645\u0646 \u0639\u0631\u0636 \u0628\u0627\u0648\u0631\u0628\u0648\u064A\u0646\u062A "${fileName}". \u064A\u0631\u062C\u0649 \u062A\u0635\u062F\u064A\u0631 \u0627\u0644\u0639\u0631\u0636 \u0628\u0635\u064A\u063A\u0629 PDF \u0648\u0625\u0639\u0627\u062F\u0629 \u0631\u0641\u0639\u0647.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED POWERPOINT PRESENTATION (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read PowerPoint file "${fileName}". Please export it as PDF and re-upload.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0645\u0644\u0641 \u0628\u0627\u0648\u0631\u0628\u0648\u064A\u0646\u062A "${fileName}". \u0635\u062F\u0651\u0631\u0647 \u0628\u0635\u064A\u063A\u0629 PDF \u062B\u0645 \u0623\u0639\u062F \u0631\u0641\u0639\u0647.`
+          };
+        }
+      }
+      if (lowerName.endsWith(".doc") || lowerName.endsWith(".ppt") || mimeType === "application/msword" || mimeType === "application/vnd.ms-powerpoint") {
+        try {
+          const buf = Buffer.from(base64Data, "base64");
+          const extracted = extractReadableLegacyOfficeText(buf);
+          if (!extracted || extracted.length < 40) {
+            const extLabel = lowerName.endsWith(".ppt") ? "PPTX \u0623\u0648 PDF" : "DOCX \u0623\u0648 PDF";
+            return {
+              ok: false,
+              status: 400,
+              error: language === "en" ? `Legacy file "${fileName}" could not be read reliably. Please save it as ${extLabel}.` : `\u0635\u064A\u063A\u0629 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0642\u062F\u064A\u0645 "${fileName}" \u0644\u0645 \u064A\u064F\u0645\u0643\u0646 \u0642\u0631\u0627\u0621\u062A\u0647\u0627 \u0628\u062F\u0642\u0629. \u064A\u0631\u062C\u0649 \u062D\u0641\u0638\u0647 \u0628\u0635\u064A\u063A\u0629 ${extLabel} \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u062C\u062F\u062F\u0627\u064B.`
+            };
+          }
+          inputBlocks.push({
+            type: "text",
+            text: `=== ATTACHED LEGACY OFFICE DOCUMENT (${fileName}) ===
+${extracted.slice(0, 8e4)}`
+          });
+          continue;
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            error: language === "en" ? `Could not read "${fileName}". Please convert it to PDF.` : `\u062A\u0639\u0630\u0631\u062A \u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0645\u0644\u0641 "${fileName}". \u064A\u0631\u062C\u0649 \u062A\u062D\u0648\u064A\u0644\u0647 \u0625\u0644\u0649 PDF \u0648\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u062C\u062F\u062F\u0627\u064B.`
+          };
+        }
+      }
+      if (mimeType === "application/pdf" || lowerName.endsWith(".pdf")) {
+        inputBlocks.push({
+          type: "document",
+          mime_type: "application/pdf",
+          data: base64Data
+        });
+      } else if (mimeType.startsWith("image/")) {
+        inputBlocks.push({
+          type: "image",
+          mime_type: mimeType,
+          data: base64Data
+        });
+      }
+    }
+  }
+  return { ok: true, blocks: inputBlocks };
+}
+async function generateLessonVideoPayload(body, onStage) {
+  const {
+    files = [],
+    lessonText = "",
+    lessonTitle = "",
+    subject = "",
+    grade = "",
+    term = "",
+    teacherName = "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645",
+    language = "ar",
+    sceneCount = "medium",
+    // 'short' (6-7) | 'medium' (9-11) | 'long' (13-16)
+    pacing = "normal",
+    // 'fast' | 'normal' | 'detailed'
+    extraInstructions = ""
+  } = body || {};
+  const hasFiles = Array.isArray(files) && files.length > 0;
+  const hasText = typeof lessonText === "string" && lessonText.trim().length > 0;
+  if (!hasFiles && !hasText) {
+    return {
+      ok: false,
+      status: 400,
+      error: language === "en" ? "Please upload a lesson file (PDF/Word/PowerPoint/image) or paste lesson content." : "\u064A\u0631\u062C\u0649 \u0631\u0641\u0639 \u0645\u0644\u0641 \u0627\u0644\u062F\u0631\u0633 (PDF \u0623\u0648 \u0648\u0648\u0631\u062F \u0623\u0648 \u0628\u0627\u0648\u0631\u0628\u0648\u064A\u0646\u062A \u0623\u0648 \u0635\u0648\u0631\u0629) \u0623\u0648 \u0644\u0635\u0642 \u0646\u0635 \u0627\u0644\u062F\u0631\u0633 \u0623\u0648\u0644\u0627\u064B."
+    };
+  }
+  onStage?.("analyzing");
+  const extracted = await extractUploadedLessonBlocks(files, lessonText, language);
+  if (!extracted.ok || !extracted.blocks || extracted.blocks.length === 0) {
+    return {
+      ok: false,
+      status: extracted.status || 400,
+      error: extracted.error || (language === "en" ? "No readable lesson content was found." : "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0645\u062D\u062A\u0648\u0649 \u0645\u0642\u0631\u0648\u0621 \u062F\u0627\u062E\u0644 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0645\u0631\u0641\u0648\u0639.")
+    };
+  }
+  const ai = getGeminiClient();
+  const targetScenes = sceneCount === "short" ? "6 to 7 punchy visual motion scenes" : sceneCount === "long" ? "13 to 16 rich, thorough motion scenes" : "9 to 11 well-paced motion scenes";
+  const defaultDur = pacing === "fast" ? 7 : pacing === "detailed" ? 12 : 9;
+  const languageRule = language === "en" ? "Write ALL slide titles, bullets, speakerNotes, and callouts in crisp, engaging academic English. Keep mathematical formulas in clean standard Unicode notation." : language === "bilingual" ? "\u0627\u0643\u062A\u0628 \u0639\u0646\u0627\u0648\u064A\u0646 \u0648\u0646\u0642\u0627\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F \u0648\u0646\u0635 \u0627\u0644\u0634\u0631\u062D (speakerNotes) \u0628\u0644\u063A\u0629 \u0639\u0631\u0628\u064A\u0629 \u0641\u0635\u062D\u0649 \u0633\u0644\u0633\u0629 \u0648\u0648\u0627\u0636\u062D\u0629 \u0648\u0645\u0628\u0627\u0634\u0631\u0629 \u0645\u0646\u0627\u0633\u0628\u0629 \u0644\u0644\u0639\u0631\u0636 \u0627\u0644\u0645\u0631\u0626\u064A \u0648\u0627\u0644\u0634\u0631\u062D \u0627\u0644\u0635\u0648\u062A\u064A\u060C \u0645\u0639 \u0625\u062F\u0631\u0627\u062C \u0627\u0644\u0645\u0635\u0637\u0644\u062D \u0627\u0644\u0639\u0644\u0645\u064A \u0627\u0644\u0625\u0646\u062C\u0644\u064A\u0632\u064A \u0628\u064A\u0646 \u0642\u0648\u0633\u064A\u0646 \u0641\u0642\u0637 \u0639\u0646\u062F \u0627\u0644\u062D\u0627\u062C\u0629\u060C \u0648\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0639\u0644\u0627\u0645\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0645 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629." : "\u0627\u0643\u062A\u0628 \u062C\u0645\u064A\u0639 \u0627\u0644\u0646\u0635\u0648\u0635 \u0627\u0644\u0645\u0631\u0626\u064A\u0629 \u0639\u0644\u0649 \u0627\u0644\u0645\u0634\u0627\u0647\u062F \u0648\u0646\u0635 \u0627\u0644\u0634\u0631\u062D \u0627\u0644\u0635\u0648\u062A\u064A (speakerNotes) \u0628\u0644\u063A\u0629 \u0639\u0631\u0628\u064A\u0629 \u0641\u0635\u062D\u0649 \u062A\u0639\u0644\u064A\u0645\u064A\u0629 \u0633\u0644\u0633\u0629 \u0648\u062C\u0630\u0627\u0628\u0629 \u0648\u0648\u0627\u0636\u062D\u0629 \u062C\u062F\u0627\u064B \u0648\u0645\u0646\u0627\u0633\u0628\u0629 \u0644\u0644\u0646\u0637\u0642 \u0623\u062B\u0646\u0627\u0621 \u0627\u0644\u0634\u0631\u062D \u0644\u0644\u0637\u0644\u0627\u0628\u060C \u0645\u0639 \u062A\u062C\u0646\u0651\u0628 \u0627\u0644\u062D\u0634\u0648 \u0648\u0627\u0644\u0641\u0642\u0631\u0627\u062A \u0627\u0644\u0637\u0648\u064A\u0644\u0629 \u0639\u0644\u0649 \u0627\u0644\u0634\u0627\u0634\u0629\u060C \u0648\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0639\u0644\u0627\u0645\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0645 \u0627\u0644\u0639\u0631\u0628\u064A\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 (\u060C \u061B \u061F .)\u060C \u0645\u0639 \u0625\u0628\u0642\u0627\u0621 \u0627\u0644\u0642\u0648\u0627\u0646\u064A\u0646 \u0648\u0627\u0644\u0631\u0645\u0648\u0632 \u0627\u0644\u0631\u064A\u0627\u0636\u064A\u0629 \u0628\u0635\u064A\u063A\u0629 Unicode \u0648\u0627\u0636\u062D\u0629 \u0648\u0646\u0638\u064A\u0641\u0629 \u062F\u0648\u0646 \u0623\u0648\u0627\u0645\u0631 LaTeX \u062E\u0627\u0645.";
+  const systemInstruction = `You are a master educational motion-graphics director and storyboard writer helping ${teacherName || "the teacher"} turn an uploaded lesson into an animated explainer video deck they will present and record voiceover on.
+
+CRITICAL MOTION-VIDEO DESIGN RULES:
+1. Ground 100% of scenes strictly in the uploaded lesson content! Cover every key idea, rule, example, and takeaway.
+2. ${languageRule}
+3. Target length: ${targetScenes}.
+4. Every scene MUST be visually clean and scannable for a motion video slide (NOT a wall of text!):
+   - title: short, punchy headline (3 to 8 words max).
+   - subtitle: short clarifying line (optional, max 12 words).
+   - badge: short 1-3 word scene label (e.g., "\u0645\u0642\u062F\u0645\u0629 \u0627\u0644\u062F\u0631\u0633", "\u0627\u0644\u0642\u0627\u0646\u0648\u0646 \u0627\u0644\u0623\u0633\u0627\u0633\u064A", "\u062E\u0637\u0648\u0627\u062A \u0627\u0644\u062D\u0644", "\u0645\u0642\u0627\u0631\u0646\u0629", "\u0645\u062B\u0627\u0644 \u0645\u062D\u0644\u0648\u0644", "\u0633\u0624\u0627\u0644 \u0633\u0631\u064A\u0639", "\u062E\u0644\u0627\u0635\u0629 \u0627\u0644\u062F\u0631\u0633").
+   - bullets: 2 to 4 crisp, short kinetic points (each under 14 words so they look gorgeous when animated one by one on a 16:9 / 9:16 canvas!).
+   - speakerNotes: 2 to 4 natural, conversational teacher-script sentences written for the teacher to read aloud while presenting this scene (the teleprompter!).
+5. Use varied scene kinds in a compelling teaching arc:
+   - Scene 1 MUST be kind "title" (opening cover slide).
+   - Include "objectives" (learning goals).
+   - Mix "concepts", "formula" (whenever formulas/rules/laws exist \u2014 set the \`formula\` and \`formulaNote\` fields), "steps" (sequential process or derivation), "comparison" (fill the \`comparison\` object with leftTitle, leftItems, rightTitle, rightItems when comparing 2 ideas), "example" (solved problem with steps in bullets and final answer in answerText), and "quiz" (quick student check question with answer in answerText!).
+   - Final scene MUST be kind "recap" (memorable summary takeaways).
+6. Format mathematical and scientific symbols with clean Unicode (\xD7, \xF7, \xB1, \u2248, \u2260, \u2264, \u2265, \u2192, \u221A, \u0394, \u03B8, \u03C0, \u03A9, \u03BC, \u03BB, \xB2, \xB3, \xBD, \u03A3, \u222B) \u2014 NEVER raw LaTeX backslashes.
+7. Set transition for variety across "slide", "fade", "zoom", "wipe". Set durationSec around ${defaultDur} seconds (range 6 to 18 seconds depending on content density).
+8. STRICT VISUAL RELEVANCE RULE \u2014 Default visualType to "none"! ONLY choose a diagram ("atom", "circuit", "wave", "graph", "forces", "orbit", "dna", "beaker", "geometry", "chart", "timeline", "globe", "magnet") when that EXACT animated diagram directly illustrates THIS specific scene's subject, question, or explanation (for example: "circuit" ONLY for electric circuits/Ohm's law/resistors/current; "geometry" ONLY for triangles/angles/Pythagoras; "dna" ONLY for DNA/genes/chromosomes; "beaker" ONLY for chemical reactions/solutions/acids-bases; "timeline" ONLY for real dated historical events; "globe" ONLY for real geography/earth/continents/climate). NEVER add decorative/generic drawings (avoid "lightbulb" and "brain") and ALWAYS use "none" for: "comparison", "objectives", "recap", language/grammar/literature/religious/philosophy lessons, verbal definitions, or quiz questions where a science/math diagram does not directly help solve the question. When visualType is "none", leave visualCaption empty/omitted. When visualType is not "none", add a very short visualCaption (2 to 5 words) describing exactly what the diagram shows for this scene.`;
+  const inputBlocks = [
+    ...extracted.blocks,
+    {
+      type: "text",
+      text: `Create the complete animated motion-video storyboard JSON for this lesson using:
+- Preferred Title: ${lessonTitle?.trim() || "Auto-detect from lesson"}
+- Preferred Subject: ${subject?.trim() || "Auto-detect from lesson"}
+- Preferred Grade: ${grade?.trim() || "Auto-detect from lesson"}
+- Academic Term: ${term?.trim() || "General"}
+- Teacher Name: ${teacherName?.trim() || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645"}
+- Output Language: ${language}
+- Target Scenes: ${targetScenes}
+- Default Pacing: ~${defaultDur}s per scene
+- Extra Teacher Instructions: ${extraInstructions?.trim() || "None"}`
+    }
+  ];
+  const responseSchema = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      subtitle: { type: "string" },
+      subject: { type: "string" },
+      grade: { type: "string" },
+      scenes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            number: { type: "integer" },
+            kind: {
+              type: "string",
+              enum: [
+                "title",
+                "objectives",
+                "concepts",
+                "formula",
+                "steps",
+                "comparison",
+                "example",
+                "quiz",
+                "recap"
+              ]
+            },
+            badge: { type: "string" },
+            title: { type: "string" },
+            subtitle: { type: "string" },
+            bullets: { type: "array", items: { type: "string" } },
+            formula: { type: "string" },
+            formulaNote: { type: "string" },
+            comparison: {
+              type: "object",
+              properties: {
+                leftTitle: { type: "string" },
+                leftItems: { type: "array", items: { type: "string" } },
+                rightTitle: { type: "string" },
+                rightItems: { type: "array", items: { type: "string" } }
+              },
+              required: ["leftTitle", "leftItems", "rightTitle", "rightItems"]
+            },
+            answerText: { type: "string" },
+            callout: { type: "string" },
+            speakerNotes: { type: "string" },
+            durationSec: { type: "integer" },
+            transition: { type: "string", enum: ["slide", "fade", "zoom", "wipe"] },
+            visualType: {
+              type: "string",
+              enum: [
+                "auto",
+                "none",
+                "atom",
+                "circuit",
+                "wave",
+                "graph",
+                "forces",
+                "orbit",
+                "dna",
+                "beaker",
+                "geometry",
+                "chart",
+                "timeline",
+                "globe",
+                "magnet"
+              ]
+            },
+            visualCaption: { type: "string" }
+          },
+          required: ["number", "kind", "title", "bullets", "speakerNotes", "durationSec"]
+        }
+      }
+    },
+    required: ["title", "subtitle", "subject", "grade", "scenes"]
+  };
+  onStage?.("scripting");
+  const designTimer = setTimeout(() => onStage?.("designing"), 9e3);
+  let interaction = null;
+  let lastErr = null;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          system_instruction: systemInstruction,
+          input: inputBlocks,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: responseSchema
+          }
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (isTransientModelError(err) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+          continue;
+        }
+        break;
+      }
+    }
+  } finally {
+    clearTimeout(designTimer);
+  }
+  if (!interaction?.output_text) {
+    console.error("Lesson video script generation failed:", lastErr);
+    const msg = lastErr?.message || "Failed to generate video storyboard.";
+    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : 500;
+    return {
+      ok: false,
+      status,
+      error: language === "en" ? `Could not build the motion video scenes: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u062C\u0647\u064A\u0632 \u0645\u0634\u0627\u0647\u062F \u0641\u064A\u062F\u064A\u0648 \u0627\u0644\u0634\u0631\u062D \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
+    };
+  }
+  onStage?.("finalizing");
+  const rawText = interaction.output_text.trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+    parsed = JSON.parse(cleaned);
+  }
+  const transitions = ["slide", "fade", "zoom", "wipe"];
+  const validKinds = /* @__PURE__ */ new Set([
+    "title",
+    "objectives",
+    "concepts",
+    "formula",
+    "steps",
+    "comparison",
+    "example",
+    "quiz",
+    "recap"
+  ]);
+  const validVisualTypes = /* @__PURE__ */ new Set([
+    "auto",
+    "none",
+    "atom",
+    "circuit",
+    "wave",
+    "graph",
+    "forces",
+    "orbit",
+    "dna",
+    "beaker",
+    "geometry",
+    "chart",
+    "timeline",
+    "globe",
+    "magnet"
+  ]);
+  const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  const scenes = rawScenes.map((s, idx) => {
+    const kind = validKinds.has(s?.kind) ? s.kind : idx === 0 ? "title" : "concepts";
+    const dur = Math.min(25, Math.max(5, Math.round(Number(s?.durationSec) || defaultDur)));
+    const scene = {
+      id: `sc_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      number: idx + 1,
+      kind,
+      badge: s?.badge ? String(s.badge).trim() : void 0,
+      title: String(s?.title || (language === "en" ? `Scene ${idx + 1}` : `\u0627\u0644\u0645\u0634\u0647\u062F ${idx + 1}`)).trim(),
+      subtitle: s?.subtitle ? String(s.subtitle).trim() : void 0,
+      bullets: Array.isArray(s?.bullets) ? s.bullets.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 6) : [],
+      formula: s?.formula ? String(s.formula).trim() : void 0,
+      formulaNote: s?.formulaNote ? String(s.formulaNote).trim() : void 0,
+      answerText: s?.answerText ? String(s.answerText).trim() : void 0,
+      callout: s?.callout ? String(s.callout).trim() : void 0,
+      speakerNotes: String(s?.speakerNotes || "").trim(),
+      durationSec: dur,
+      transition: transitions.includes(s?.transition) ? s.transition : transitions[idx % transitions.length],
+      visualType: (() => {
+        if (kind === "comparison" || kind === "objectives" || kind === "recap") return "none";
+        if (validVisualTypes.has(s?.visualType)) {
+          if (s.visualType === "lightbulb" || s.visualType === "brain") return "none";
+          return s.visualType;
+        }
+        return "none";
+      })(),
+      visualCaption: s?.visualType && s.visualType !== "none" && s.visualType !== "lightbulb" && s.visualType !== "brain" && kind !== "comparison" && kind !== "objectives" && kind !== "recap" && s?.visualCaption ? String(s.visualCaption).trim().slice(0, 60) : void 0
+    };
+    if (s?.comparison && typeof s.comparison === "object" && Array.isArray(s.comparison.leftItems) && Array.isArray(s.comparison.rightItems)) {
+      scene.comparison = {
+        leftTitle: String(s.comparison.leftTitle || (language === "en" ? "First" : "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u0623\u0648\u0644")),
+        leftItems: s.comparison.leftItems.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5),
+        rightTitle: String(s.comparison.rightTitle || (language === "en" ? "Second" : "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u062B\u0627\u0646\u064A")),
+        rightItems: s.comparison.rightItems.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5)
+      };
+    }
+    return scene;
+  });
+  if (scenes.length === 0) {
+    return {
+      ok: false,
+      status: 500,
+      error: language === "en" ? "No scenes were generated. Please try again with clearer lesson content." : "\u0644\u0645 \u064A\u062A\u0645 \u062A\u0648\u0644\u064A\u062F \u0645\u0634\u0627\u0647\u062F \u0645\u0646 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0645\u0631\u0641\u0648\u0639. \u064A\u0631\u062C\u0649 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649 \u0628\u0646\u0635 \u0623\u0648\u0636\u062D."
+    };
+  }
+  return {
+    ok: true,
+    data: {
+      title: lessonTitle?.trim() || parsed.title || (language === "en" ? "Lesson Explainer Video" : "\u0641\u064A\u062F\u064A\u0648 \u0634\u0631\u062D \u0627\u0644\u062F\u0631\u0633"),
+      subtitle: parsed.subtitle || (language === "en" ? "Interactive Animated Lesson" : "\u0634\u0631\u062D \u0645\u0631\u0626\u064A \u062A\u0641\u0627\u0639\u0644\u064A \u0628\u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0645\u062A\u062D\u0631\u0643\u0629"),
+      subject: subject?.trim() || parsed.subject || (language === "en" ? "General" : "\u0645\u0627\u062F\u0629 \u0639\u0627\u0645\u0629"),
+      grade: grade?.trim() || parsed.grade || (language === "en" ? "All Grades" : "\u0639\u0627\u0645"),
+      term: term?.trim() || "",
+      language,
+      teacherName: teacherName?.trim() || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0647\u0634\u0627\u0645",
+      sourceFileNames: hasFiles ? files.map((f) => String(f?.name || "file")) : [],
+      scenes
+    }
+  };
+}
+app.post(
+  [
+    "/api/generate-lesson-video/start",
+    "/api/generate-lesson-video/start/",
+    "/Records/api/generate-lesson-video/start",
+    "/Records/api/generate-lesson-video/start/"
+  ],
+  (req, res) => {
+    pruneOldLessonVideoJobs();
+    const body = req.body || {};
+    const hasFiles = Array.isArray(body.files) && body.files.length > 0;
+    const hasText = typeof body.lessonText === "string" && body.lessonText.trim().length > 0;
+    if (!hasFiles && !hasText) {
+      return res.status(400).json({
+        success: false,
+        error: body.language === "en" ? "Please upload a lesson file or paste lesson content." : "\u064A\u0631\u062C\u0649 \u0631\u0641\u0639 \u0645\u0644\u0641 \u0627\u0644\u062F\u0631\u0633 \u0623\u0648 \u0644\u0635\u0642 \u0646\u0635 \u0627\u0644\u062F\u0631\u0633 \u0623\u0648\u0644\u0627\u064B."
+      });
+    }
+    const jobId = `lvj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const now = Date.now();
+    const job = {
+      id: jobId,
+      status: "running",
+      stage: "analyzing",
+      createdAt: now,
+      updatedAt: now
+    };
+    lessonVideoJobs.set(jobId, job);
+    generateLessonVideoPayload(body, (stage) => {
+      const current = lessonVideoJobs.get(jobId);
+      if (current && current.status === "running") {
+        current.stage = stage;
+        current.updatedAt = Date.now();
+      }
+    }).then((result) => {
+      const current = lessonVideoJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      if (result.ok) {
+        current.status = "done";
+        current.stage = "done";
+        current.data = result.data;
+      } else {
+        current.status = "error";
+        current.stage = "error";
+        current.error = result.error;
+        current.statusCode = result.status;
+      }
+    }).catch((err) => {
+      console.error("Error in background lesson video job:", err);
+      const current = lessonVideoJobs.get(jobId);
+      if (!current) return;
+      current.updatedAt = Date.now();
+      current.status = "error";
+      current.stage = "error";
+      current.statusCode = 500;
+      current.error = err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u063A\u064A\u0631 \u0645\u062A\u0648\u0642\u0639 \u0623\u062B\u0646\u0627\u0621 \u0625\u0639\u062F\u0627\u062F \u0645\u0634\u0627\u0647\u062F \u0627\u0644\u0641\u064A\u062F\u064A\u0648.";
+    });
+    return res.status(202).json({
+      success: true,
+      jobId,
+      status: "running",
+      stage: "analyzing"
+    });
+  }
+);
+app.get(
+  [
+    "/api/generate-lesson-video/status/:jobId",
+    "/api/generate-lesson-video/status/:jobId/",
+    "/Records/api/generate-lesson-video/status/:jobId",
+    "/Records/api/generate-lesson-video/status/:jobId/"
+  ],
+  (req, res) => {
+    pruneOldLessonVideoJobs();
+    const job = lessonVideoJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        error: "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0637\u0644\u0628 \u062A\u062C\u0647\u064A\u0632 \u0627\u0644\u0641\u064A\u062F\u064A\u0648 \u0623\u0648 \u0627\u0646\u062A\u0647\u062A \u0635\u0644\u0627\u062D\u064A\u062A\u0647. \u064A\u0631\u062C\u0649 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629."
+      });
+    }
+    return res.json({
+      success: true,
+      jobId: job.id,
+      status: job.status,
+      stage: job.stage,
+      data: job.status === "done" ? job.data : void 0,
+      error: job.status === "error" ? job.error : void 0,
+      statusCode: job.statusCode
+    });
+  }
+);
+var ALLOWED_TTS_VOICES = /* @__PURE__ */ new Set(["Charon", "Puck", "Fenrir", "Kore", "Zephyr"]);
+app.post(
+  [
+    "/api/lesson-video/tts",
+    "/api/lesson-video/tts/",
+    "/Records/api/lesson-video/tts",
+    "/Records/api/lesson-video/tts/"
+  ],
+  async (req, res) => {
+    try {
+      const { text = "", language = "ar", voice = "Charon", style = "" } = req.body || {};
+      const cleanText = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2200);
+      if (!cleanText) {
+        return res.status(400).json({
+          success: false,
+          error: language === "en" ? "Scene text is empty \u2014 nothing to narrate." : "\u0646\u0635 \u0627\u0644\u0634\u0631\u062D \u0641\u0627\u0631\u063A \u2014 \u0644\u0627 \u064A\u0648\u062C\u062F \u0646\u0635 \u0644\u062A\u062D\u0648\u064A\u0644\u0647 \u0625\u0644\u0649 \u0635\u0648\u062A."
+        });
+      }
+      const safeVoice = ALLOWED_TTS_VOICES.has(String(voice)) ? String(voice) : "Charon";
+      const isEnglish = language === "en";
+      const speechLang = isEnglish ? "en-US" : "ar-EG";
+      const speechStyle = String(style || "").trim() || (isEnglish ? "Warm, clear, engaging teacher explaining a lesson smoothly to students." : "\u0645\u0639\u0644\u0651\u0645 \u0648\u0627\u0636\u062D \u0648\u0647\u0627\u062F\u0626 \u0648\u0648\u062F\u0648\u062F \u064A\u0634\u0631\u062D \u0627\u0644\u062F\u0631\u0633 \u0644\u0644\u0637\u0644\u0627\u0628 \u0628\u0646\u0628\u0631\u0629 \u062A\u0639\u0644\u064A\u0645\u064A\u0629 \u062C\u0630\u0627\u0628\u0629 \u0648\u0628\u0633\u064A\u0637\u0629.");
+      const audioAi = getAudioGeminiClient();
+      let interaction = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          interaction = await audioAi.interactions.create({
+            model: "gemini-3.8-flash-lite-tts",
+            input: [
+              {
+                type: "text",
+                text: cleanText,
+                annotations: [
+                  {
+                    type: "speech_metadata",
+                    style: speechStyle
+                  }
+                ]
+              }
+            ],
+            response_format: { type: "audio" },
+            generation_config: {
+              speech_config: [
+                {
+                  language: speechLang,
+                  voice: safeVoice
+                }
+              ]
+            },
+            store: false
+          });
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isTransientModelError(err) && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1200 * Math.pow(2, attempt)));
+            continue;
+          }
+          break;
+        }
+      }
+      const audio = interaction?.output_audio;
+      if (!audio?.data) {
+        console.error("TTS generation returned no audio:", lastErr);
+        const msg = lastErr?.message || "No audio returned from speech model.";
+        const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : 500;
+        return res.status(status).json({
+          success: false,
+          error: isEnglish ? `Could not generate voice narration: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u0648\u0644\u064A\u062F \u0635\u0648\u062A \u0627\u0644\u0634\u0631\u062D: ${msg}`
+        });
+      }
+      return res.json({
         success: true,
-        data: parsedData
+        mimeType: audio.mime_type || "audio/wav",
+        data: audio.data,
+        voice: safeVoice
       });
     } catch (err) {
-      console.error("Error generating exam code:", err);
-      res.status(500).json({
+      console.error("TTS route error:", err);
+      return res.status(500).json({
         success: false,
-        error: err?.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u0623\u062B\u0646\u0627\u0621 \u0645\u0639\u0627\u0644\u062C\u0629 \u0627\u0644\u0635\u0648\u0631\u0629 \u0648\u062A\u0648\u0644\u064A\u062F \u0643\u0648\u062F \u0627\u0644\u0627\u0645\u062A\u062D\u0627\u0646."
+        error: err?.message || "\u062A\u0639\u0630\u0631 \u062A\u0648\u0644\u064A\u062F \u0635\u0648\u062A \u0627\u0644\u0634\u0631\u062D."
       });
     }
   }
