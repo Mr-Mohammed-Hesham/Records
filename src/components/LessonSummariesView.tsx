@@ -39,7 +39,8 @@ import type {
   TeacherSettings,
 } from '../types';
 import { ACADEMIC_TERMS } from '../services/firebase';
-import { fetchApiWithFallback } from '../hesham-exam/config/api';
+import { API_ROUTES, fetchApiWithFallback, getGeminiApiKey } from '../hesham-exam/config/api';
+import { generateLessonSummaryWithClientGemini } from '../services/clientLessonAiService';
 import {
   A4_HEIGHT_PX,
   A4_WIDTH_PX,
@@ -535,64 +536,106 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
         extraInstructions,
       });
 
-      // Step 1: Start background job (tries /Records/api/* and /api/* automatically on 404/405)
-      const { response: startResponse, base: matchedBase } = await fetchApiWithFallback(
-        '/api/generate-lesson-summary/start',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: requestBody,
-        },
-        { retryOnNetworkError: true, retryDelayMs: 1200 }
-      );
-
-      const startPayload = await parseJsonSafe(startResponse);
+      const clientApiKey = getGeminiApiKey();
+      const shouldGoDirect = API_ROUTES.shouldUseClientEngineDirectly() && Boolean(clientApiKey);
       let resultData: any = null;
 
-      if (startResponse.status === 405) {
-        throw new Error(
-          tr(
-            'ميزة تلخيص الدروس بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405). افتح رابط المنصة المباشر على الخادم أو اربط رابط الخادم من إعدادات منصة الامتحانات.',
-            'AI lesson summarization requires the live full-stack server. This host is static and rejects POST processing requests (HTTP 405). Open the live server URL or configure a backend URL in Exam platform settings.'
-          )
+      const runClientFallback = async () =>
+        generateLessonSummaryWithClientGemini(
+          {
+            files: uploadedFiles.map((f) => ({
+              name: f.name,
+              mimeType: f.mimeType,
+              data: f.data,
+            })),
+            lessonText,
+            lessonTitle,
+            subject,
+            grade,
+            term,
+            teacherName,
+            language: outputLang,
+            depth,
+            includeFormulas,
+            includeComparison,
+            includeExamples,
+            includeQuiz,
+            extraInstructions,
+          },
+          (stage) => {
+            if (isMountedRef.current && stageMessages[stage]) {
+              setGenerationStage(stageMessages[stage]);
+            }
+          }
         );
-      }
 
-      if (startResponse.status === 404) {
-        // Fallback for older server instances without async job endpoints
-        const fallbackRes = await fetchApiWithFallback('/api/generate-lesson-summary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: requestBody,
-        });
-        const syncResponse = fallbackRes.response;
-        const syncPayload = await parseJsonSafe(syncResponse);
-        if (syncResponse.status === 405) {
-          throw new Error(
-            tr(
-              'ميزة تلخيص الدروس بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405).',
-              'AI lesson summarization requires the live full-stack server. This host is static and rejects POST processing requests (HTTP 405).'
-            )
-          );
-        }
-        if (!syncResponse.ok || !syncPayload?.success || !syncPayload?.data) {
-          throw new Error(
-            syncPayload?.error ||
-              tr('تعذر إعداد ملخص الدرس. يرجى المحاولة مرة أخرى.', 'Failed to generate lesson summary. Please try again.')
-          );
-        }
-        resultData = syncPayload.data;
+      if (shouldGoDirect) {
+        resultData = await runClientFallback();
       } else {
-        if (!startResponse.ok || !startPayload?.success || !startPayload?.jobId) {
-          throw new Error(
-            startPayload?.error ||
-              tr('تعذر بدء عملية تلخيص الدرس. يرجى المحاولة مرة أخرى.', 'Failed to start lesson summary job. Please try again.')
-          );
-        }
+        // Step 1: Start background job (tries /Records/api/* and /api/* automatically on 404/405)
+        const { response: startResponse, base: matchedBase } = await fetchApiWithFallback(
+          '/api/generate-lesson-summary/start',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+          },
+          { retryOnNetworkError: true, retryDelayMs: 1200 }
+        );
 
-        // Step 2: Poll job status on the exact base that accepted /start
-        const jobId = startPayload.jobId as string;
-        const statusEndpoint = `${matchedBase}/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`;
+        const startPayload = await parseJsonSafe(startResponse);
+
+        if (startResponse.status === 405) {
+          if (clientApiKey) {
+            resultData = await runClientFallback();
+          } else {
+            throw new Error(
+              tr(
+                'لتشغيل تلخيص الدروس خارج وضع المعاينة (في التطبيق المثبت)، افتح «منصة الامتحانات» واضغط زر «الربط و Gemini» ثم أدخل مفتاح Gemini API مرة واحدة وسيعمل التلخيص والفيديو تلقائياً.',
+                'To use lesson summaries in the installed/external app, open the Exam Platform, click "API & Gemini", and save your Gemini API key once.'
+              )
+            );
+          }
+        } else if (startResponse.status === 404) {
+          // Fallback for older server instances without async job endpoints
+          const fallbackRes = await fetchApiWithFallback('/api/generate-lesson-summary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+          });
+          const syncResponse = fallbackRes.response;
+          const syncPayload = await parseJsonSafe(syncResponse);
+          if (syncResponse.status === 405) {
+            if (clientApiKey) {
+              resultData = await runClientFallback();
+            } else {
+              throw new Error(
+                tr(
+                  'لتشغيل تلخيص الدروس خارج وضع المعاينة (في التطبيق المثبت)، افتح «منصة الامتحانات» واضغط زر «الربط و Gemini» ثم أدخل مفتاح Gemini API مرة واحدة.',
+                  'To use lesson summaries in the installed/external app, open the Exam Platform, click "API & Gemini", and save your Gemini API key once.'
+                )
+              );
+            }
+          } else {
+            if (!syncResponse.ok || !syncPayload?.success || !syncPayload?.data) {
+              throw new Error(
+                syncPayload?.error ||
+                  tr('تعذر إعداد ملخص الدرس. يرجى المحاولة مرة أخرى.', 'Failed to generate lesson summary. Please try again.')
+              );
+            }
+            resultData = syncPayload.data;
+          }
+        } else {
+          if (!startResponse.ok || !startPayload?.success || !startPayload?.jobId) {
+            throw new Error(
+              startPayload?.error ||
+                tr('تعذر بدء عملية تلخيص الدرس. يرجى المحاولة مرة أخرى.', 'Failed to start lesson summary job. Please try again.')
+            );
+          }
+
+          // Step 2: Poll job status on the exact base that accepted /start
+          const jobId = startPayload.jobId as string;
+          const statusEndpoint = `${matchedBase}/api/generate-lesson-summary/status/${encodeURIComponent(jobId)}`;
 
         const startedAt = Date.now();
         const MAX_WAIT_MS = 4 * 60 * 1000; // 4 minutes safety ceiling
@@ -661,6 +704,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
                 tr('تعذر إعداد ملخص الدرس. يرجى المحاولة مرة أخرى.', 'Failed to generate lesson summary. Please try again.')
             );
           }
+        }
         }
       }
 

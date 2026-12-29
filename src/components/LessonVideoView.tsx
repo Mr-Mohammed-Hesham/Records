@@ -79,7 +79,11 @@ import {
 } from '../utils/lessonVideoRenderer';
 import { fixWebmDuration } from '../utils/fixWebmDuration';
 import { VISUAL_TYPE_OPTIONS } from '../utils/lessonVideoVisuals';
-import { fetchApiWithFallback } from '../hesham-exam/config/api';
+import { API_ROUTES, fetchApiWithFallback, getGeminiApiKey } from '../hesham-exam/config/api';
+import {
+  generateLessonTtsWithClientGemini,
+  generateLessonVideoWithClientGemini,
+} from '../services/clientLessonAiService';
 
 interface LessonVideoViewProps {
   teacherName?: string;
@@ -978,6 +982,82 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
     setGenStage(tr('جاري تحليل ملف الدرس واستخراج الأفكار الأساسية...', 'Analyzing lesson file...'));
 
     try {
+      const clientApiKey = getGeminiApiKey();
+      const shouldGoDirect = API_ROUTES.shouldUseClientEngineDirectly() && Boolean(clientApiKey);
+
+      const finalizeVideoProject = async (rawData: any) => {
+        const newProjDraft: Omit<LessonVideoProject, 'id'> = {
+          ...rawData,
+          themeId: selectedTheme,
+          aspectRatio: selectedAspect,
+          showLogo: logoChoice !== 'none',
+          logoChoice,
+          logoPosition,
+          logoSize,
+          logoBgPlate,
+          placeName: placeName.trim() || undefined,
+          showSubtitles,
+          customLogoDataUrl,
+          createdAt: new Date().toISOString(),
+        };
+        const saved = await onSaveVideo(newProjDraft);
+        if (!isMountedRef.current) return;
+        setProject(saved);
+        setStrokesByScene({});
+        setCurrentSceneIdx(0);
+        setRevealedCount(0);
+        setShowAnswer(false);
+        setIsPlaying(false);
+        setSideTab('scenes');
+        setActiveTab('studio');
+        sceneEnteredAtRef.current = performance.now();
+        onToast(
+          'success',
+          tr(
+            `تم تجهيز ${saved.scenes.length} مشاهد متحركة بنجاح! يمكنك الآن الشرح والتسجيل أو تحميل الفيديو مباشرة.`,
+            `${saved.scenes.length} animated scenes ready! Start recording or export video now.`
+          )
+        );
+      };
+
+      const runClientVideoFallback = async () => {
+        const rawData = await generateLessonVideoWithClientGemini(
+          {
+            files: uploadedFiles.map((f) => ({
+              name: f.name,
+              mimeType: f.mimeType,
+              data: f.dataUrl,
+            })),
+            lessonText,
+            lessonTitle,
+            subject,
+            grade,
+            term,
+            teacherName,
+            language: outputLanguage,
+            sceneCount,
+            pacing,
+            extraInstructions,
+          },
+          (stage) => {
+            if (!isMountedRef.current) return;
+            if (stage === 'scripting') {
+              setGenStage(tr('جاري صياغة مشاهد الحركة ونص الشرح للمعلم...', 'Writing scenes and presenter script...'));
+            } else if (stage === 'designing') {
+              setGenStage(tr('جاري تنسيق القوانين والأمثلة والانتقالات...', 'Designing motion transitions...'));
+            } else if (stage === 'finalizing') {
+              setGenStage(tr('جاري تجهيز الاستوديو للعرض والتسجيل...', 'Preparing the video studio...'));
+            }
+          }
+        );
+        await finalizeVideoProject(rawData);
+      };
+
+      if (shouldGoDirect) {
+        await runClientVideoFallback();
+        return;
+      }
+
       const { response: startRes, base: matchedBase } = await fetchApiWithFallback(
         '/api/generate-lesson-video/start',
         {
@@ -1004,10 +1084,14 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         { retryOnNetworkError: true, retryDelayMs: 1200 }
       );
       if (startRes.status === 405) {
+        if (clientApiKey) {
+          await runClientVideoFallback();
+          return;
+        }
         throw new Error(
           tr(
-            'ميزة توليد فيديوهات الشرح بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر. الاستضافة الحالية استضافة ثابتة لا تقبل طلبات المعالجة (خطأ 405).',
-            'AI lesson video generation requires the live full-stack server. This host is static and rejects POST requests (HTTP 405).'
+            'لتوليد فيديوهات الشرح خارج وضع المعاينة (في التطبيق المثبت)، افتح «منصة الامتحانات» واضغط زر «الربط و Gemini» ثم أدخل مفتاح Gemini API مرة واحدة.',
+            'To generate lesson videos in the installed/external app, open the Exam Platform, click "API & Gemini", and save your Gemini API key once.'
           )
         );
       }
@@ -1073,38 +1157,7 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         }
 
         if (pollData.status === 'done' && pollData.data) {
-          const newProjDraft: Omit<LessonVideoProject, 'id'> = {
-            ...pollData.data,
-            themeId: selectedTheme,
-            aspectRatio: selectedAspect,
-            showLogo: logoChoice !== 'none',
-            logoChoice,
-            logoPosition,
-            logoSize,
-            logoBgPlate,
-            placeName: placeName.trim() || undefined,
-            showSubtitles,
-            customLogoDataUrl,
-            createdAt: new Date().toISOString(),
-          };
-          const saved = await onSaveVideo(newProjDraft);
-          if (!isMountedRef.current) return;
-          setProject(saved);
-          setStrokesByScene({});
-          setCurrentSceneIdx(0);
-          setRevealedCount(0);
-          setShowAnswer(false);
-          setIsPlaying(false);
-          setSideTab('scenes');
-          setActiveTab('studio');
-          sceneEnteredAtRef.current = performance.now();
-          onToast(
-            'success',
-            tr(
-              `تم تجهيز ${saved.scenes.length} مشاهد متحركة بنجاح! يمكنك الآن الشرح والتسجيل أو تحميل الفيديو مباشرة.`,
-              `${saved.scenes.length} animated scenes ready! Start recording or export video now.`
-            )
-          );
+          await finalizeVideoProject(pollData.data);
           return;
         }
 
@@ -1518,30 +1571,54 @@ export const LessonVideoView: React.FC<LessonVideoViewProps> = ({
         let wavBuffer = ttsCacheRef.current.get(cacheKey);
         if (!wavBuffer) {
           try {
-            const { response: resp } = await fetchApiWithFallback('/api/lesson-video/tts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            const clientApiKey = getGeminiApiKey();
+            let audioBase64 = '';
+
+            if (API_ROUTES.shouldUseClientEngineDirectly() && clientApiKey) {
+              const clientAudio = await generateLessonTtsWithClientGemini({
                 text: narrationText,
                 language: project.language || 'ar',
                 voice: ttsVoice,
-              }),
-            });
-            if (resp.status === 405) {
-              throw new Error(
-                tr(
-                  'ميزة توليد الصوت بالذكاء الاصطناعي تتطلب تشغيل المنصة عبر خادم التطبيق المباشر (خطأ 405). يمكنك اختيار الوضع الصامت أو رفع ملف صوتي.',
-                  'AI voice narration requires the live full-stack server (HTTP 405). Switch to Silent mode or upload custom audio.'
-                )
-              );
+              });
+              audioBase64 = clientAudio.data;
+            } else {
+              const { response: resp } = await fetchApiWithFallback('/api/lesson-video/tts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  text: narrationText,
+                  language: project.language || 'ar',
+                  voice: ttsVoice,
+                }),
+              });
+              if (resp.status === 405) {
+                if (clientApiKey) {
+                  const clientAudio = await generateLessonTtsWithClientGemini({
+                    text: narrationText,
+                    language: project.language || 'ar',
+                    voice: ttsVoice,
+                  });
+                  audioBase64 = clientAudio.data;
+                } else {
+                  throw new Error(
+                    tr(
+                      'لتوليد صوت الشرح خارج وضع المعاينة، افتح «منصة الامتحانات» واضغط زر «الربط و Gemini» وأدخل المفتاح مرة واحدة، أو اختر الوضع الصامت.',
+                      'To generate AI narration in the installed app, add your Gemini key in Exam Platform -> "API & Gemini", or switch to Silent mode.'
+                    )
+                  );
+                }
+              } else {
+                const json = await resp.json().catch(() => ({}));
+                if (!resp.ok || !json?.success || !json?.data) {
+                  throw new Error(
+                    json?.error || tr('تعذر توليد صوت الشرح من الخادم.', 'Failed to generate narration.')
+                  );
+                }
+                audioBase64 = json.data;
+              }
             }
-            const json = await resp.json().catch(() => ({}));
-            if (!resp.ok || !json?.success || !json?.data) {
-              throw new Error(
-                json?.error || tr('تعذر توليد صوت الشرح من الخادم.', 'Failed to generate narration.')
-              );
-            }
-            wavBuffer = base64ToArrayBuffer(json.data);
+
+            wavBuffer = base64ToArrayBuffer(audioBase64);
             ttsCacheRef.current.set(cacheKey, wavBuffer);
           } catch (err: any) {
             cleanupAudio();
