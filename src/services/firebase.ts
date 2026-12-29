@@ -3,6 +3,7 @@ import { getAnalytics, isSupported } from 'firebase/analytics';
 
 import {
   getFirestore,
+  initializeFirestore,
   type Firestore,
   collection,
   doc,
@@ -113,15 +114,45 @@ export const auth = getAuth(app);
    FIRESTORE
    ========================================================= */
 
-export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
+function initFirestoreDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      FIRESTORE_DATABASE_ID
+    );
+  } catch {
+    return getFirestore(app, FIRESTORE_DATABASE_ID);
+  }
+}
 
-// Test Firestore connection on boot
-if (typeof window !== 'undefined') {
-  getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase connection check: client offline or syncing.');
+export const db: Firestore = initFirestoreDb();
+
+// Test Firestore connection on boot (gracefully skips when offline and retries once back online)
+async function testFirestoreConnection(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (
+      msg.includes('the client is offline') ||
+      msg.includes('Could not reach Cloud Firestore backend') ||
+      msg.includes('unavailable')
+    ) {
+      console.warn('Firestore connection check: operating with local cache until backend responds.');
     }
-  });
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void testFirestoreConnection();
 }
 
 /* =========================================================
@@ -2346,7 +2377,52 @@ export function subscribeToRealtimeData(
 
   let isSubscribed = true;
   let activeUnsubscribers: Array<() => void> = [];
-  let retryTimers: ReturnType<typeof setTimeout>[] = [];
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let syncInFlight = false;
+  let retryAttempt = 0;
+
+  const triggerSafeSync = () => {
+    if (!isSubscribed || syncInFlight) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    syncInFlight = true;
+    syncAllDataFromFirestore()
+      .catch(() => {})
+      .finally(() => {
+        syncInFlight = false;
+      });
+  };
+
+  const resetRetryBackoff = () => {
+    retryAttempt = 0;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (!isSubscribed || reconnectTimer) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    triggerSafeSync();
+    const delayMs = Math.min(30000, 5000 * Math.pow(2, retryAttempt));
+    retryAttempt = Math.min(retryAttempt + 1, 4);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (isSubscribed) setupRealtimeListeners();
+    }, delayMs);
+  };
+
+  const handleOnline = () => {
+    if (!isSubscribed) return;
+    resetRetryBackoff();
+    void testFirestoreConnection();
+    triggerSafeSync();
+    setupRealtimeListeners();
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
 
   const setupRealtimeListeners = () => {
     if (!isSubscribed) return;
@@ -2364,6 +2440,7 @@ export function subscribeToRealtimeData(
       const unsubStudents = onSnapshot(
         collection(db, 'students'),
         (snapshot) => {
+          resetRetryBackoff();
           const firestoreStudents = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -2373,14 +2450,7 @@ export function subscribeToRealtimeData(
         },
         (err) => {
           console.warn('Realtime students listener warning:', err.message);
-          // في حال حدوث خطأ أو انقطاع، جلب مباشر ثم محاولة إعادة ربط تلقائية
-          if (isSubscribed) {
-            syncAllDataFromFirestore().catch(() => {});
-            const timer = setTimeout(() => {
-              if (isSubscribed) setupRealtimeListeners();
-            }, 5000);
-            retryTimers.push(timer);
-          }
+          scheduleReconnect();
         }
       );
       activeUnsubscribers.push(unsubStudents);
@@ -2393,6 +2463,7 @@ export function subscribeToRealtimeData(
       const unsubExams = onSnapshot(
         collection(db, 'exams'),
         (snapshot) => {
+          resetRetryBackoff();
           const firestoreExams = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -2402,13 +2473,7 @@ export function subscribeToRealtimeData(
         },
         (err) => {
           console.warn('Realtime exams listener warning:', err.message);
-          if (isSubscribed) {
-            syncAllDataFromFirestore().catch(() => {});
-            const timer = setTimeout(() => {
-              if (isSubscribed) setupRealtimeListeners();
-            }, 5000);
-            retryTimers.push(timer);
-          }
+          scheduleReconnect();
         }
       );
       activeUnsubscribers.push(unsubExams);
@@ -2421,6 +2486,7 @@ export function subscribeToRealtimeData(
       const unsubResults = onSnapshot(
         collection(db, 'results'),
         (snapshot) => {
+          resetRetryBackoff();
           const firestoreResults = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -2430,13 +2496,7 @@ export function subscribeToRealtimeData(
         },
         (err) => {
           console.warn('Realtime results listener warning:', err.message);
-          if (isSubscribed) {
-            syncAllDataFromFirestore().catch(() => {});
-            const timer = setTimeout(() => {
-              if (isSubscribed) setupRealtimeListeners();
-            }, 5000);
-            retryTimers.push(timer);
-          }
+          scheduleReconnect();
         }
       );
       activeUnsubscribers.push(unsubResults);
@@ -2471,6 +2531,7 @@ export function subscribeToRealtimeData(
       const unsubStructures = onSnapshot(
         collection(db, 'structures'),
         (snapshot) => {
+          resetRetryBackoff();
           const firestoreStructures = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -2480,13 +2541,7 @@ export function subscribeToRealtimeData(
         },
         (err) => {
           console.warn('Realtime structures listener warning:', err.message);
-          if (isSubscribed) {
-            syncAllDataFromFirestore().catch(() => {});
-            const timer = setTimeout(() => {
-              if (isSubscribed) setupRealtimeListeners();
-            }, 5000);
-            retryTimers.push(timer);
-          }
+          scheduleReconnect();
         }
       );
       activeUnsubscribers.push(unsubStructures);
@@ -2499,6 +2554,7 @@ export function subscribeToRealtimeData(
       const unsubStructureProgress = onSnapshot(
         collection(db, 'structureProgress'),
         (snapshot) => {
+          resetRetryBackoff();
           const firestoreProgress = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -2508,13 +2564,7 @@ export function subscribeToRealtimeData(
         },
         (err) => {
           console.warn('Realtime structureProgress listener warning:', err.message);
-          if (isSubscribed) {
-            syncAllDataFromFirestore().catch(() => {});
-            const timer = setTimeout(() => {
-              if (isSubscribed) setupRealtimeListeners();
-            }, 5000);
-            retryTimers.push(timer);
-          }
+          scheduleReconnect();
         }
       );
       activeUnsubscribers.push(unsubStructureProgress);
@@ -2700,7 +2750,13 @@ export function subscribeToRealtimeData(
   return () => {
     isSubscribed = false;
     realtimeSubscribers.delete(callback);
-    retryTimers.forEach((t) => clearTimeout(t));
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
     activeUnsubscribers.forEach((unsub) => {
       try {
         unsub();
