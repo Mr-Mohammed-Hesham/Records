@@ -1,45 +1,11 @@
-var __create = Object.create;
-var __defProp = Object.defineProperty;
-var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
-var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
-var __copyProps = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
-
 // server.ts
-var server_exports = {};
-__export(server_exports, {
-  app: () => app,
-  default: () => server_default
-});
-module.exports = __toCommonJS(server_exports);
-var import_express = __toESM(require("express"), 1);
-var import_path = __toESM(require("path"), 1);
-var import_vite = require("vite");
-var import_genai = require("@google/genai");
-var import_dotenv = __toESM(require("dotenv"), 1);
-var import_cors = __toESM(require("cors"), 1);
-var import_jszip = __toESM(require("jszip"), 1);
+import express from "express";
+import path from "path";
+import { createServer as createViteServer } from "vite";
+import { GoogleGenAI } from "@google/genai";
+import dotenv from "dotenv";
+import cors from "cors";
+import JSZip from "jszip";
 
 // src/hesham-exam/data/officialTemplate.ts
 var OFFICIAL_HESHAM_EXAM_TEMPLATE = `<!DOCTYPE html>
@@ -2324,9 +2290,9 @@ function ensureExactQuestionCount(questions, targetCount, context = {}) {
 }
 
 // server.ts
-import_dotenv.default.config();
+dotenv.config();
 var currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
-var app = (0, import_express.default)();
+var app = express();
 var PORT = 3e3;
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -2348,7 +2314,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(
-  (0, import_cors.default)({
+  cors({
     origin: true,
     methods: ["GET", "POST", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Origin"],
@@ -2359,8 +2325,8 @@ app.use(
 app.options("*", (_req, res) => {
   res.status(204).end();
 });
-app.use(import_express.default.json({ limit: "50mb" }));
-app.use(import_express.default.urlencoded({ extended: true, limit: "50mb" }));
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 app.use((err, _req, res, next) => {
   if (err) {
     return res.status(400).json({
@@ -2375,7 +2341,7 @@ function getGeminiClient(customApiKey) {
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured in the environment.");
   }
-  return new import_genai.GoogleGenAI({
+  return new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -2391,7 +2357,7 @@ function getAudioGeminiClient() {
     throw new Error("GEMINI_API_KEY is not configured in the environment.");
   }
   if (!audioAiInstance) {
-    audioAiInstance = new import_genai.GoogleGenAI({
+    audioAiInstance = new GoogleGenAI({
       apiKey,
       apiVersion: "v1beta",
       httpOptions: {
@@ -3452,7 +3418,7 @@ function extractSlideXmlText(xml) {
   return s.split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").replace(/^\|+|\|+$/g, "").trim()).filter(Boolean).join("\n");
 }
 async function extractTextFromDocx(buffer) {
-  const zip = await import_jszip.default.loadAsync(buffer);
+  const zip = await JSZip.loadAsync(buffer);
   const parts = [];
   const mainXml = zip.file("word/document.xml");
   if (mainXml) {
@@ -3471,7 +3437,7 @@ async function extractTextFromDocx(buffer) {
   return parts.join("\n\n").trim();
 }
 async function extractTextFromPptx(buffer) {
-  const zip = await import_jszip.default.loadAsync(buffer);
+  const zip = await JSZip.loadAsync(buffer);
   const slideEntries = Object.keys(zip.files).map((name) => {
     const match = name.match(/^ppt\/slides\/slide(\d+)\.xml$/i);
     return match ? { name, num: parseInt(match[1], 10) } : null;
@@ -4735,18 +4701,18 @@ app.use((err, _req, res, _next) => {
 });
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
-    const vite = await (0, import_vite.createServer)({
+    const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = import_path.default.join(process.cwd(), "dist");
-    app.use("/Records", import_express.default.static(distPath));
-    app.use("/Hesham-Exam", import_express.default.static(distPath));
-    app.use(import_express.default.static(distPath));
+    const distPath = path.join(process.cwd(), "dist");
+    app.use("/Records", express.static(distPath));
+    app.use("/Hesham-Exam", express.static(distPath));
+    app.use(express.static(distPath));
     app.get("*", (_req, res) => {
-      res.sendFile(import_path.default.join(distPath, "index.html"));
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
   app.listen(PORT, "0.0.0.0", () => {
@@ -4755,7 +4721,7 @@ async function startServer() {
 }
 startServer();
 var server_default = app;
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
-  app
-});
+export {
+  app,
+  server_default as default
+};
