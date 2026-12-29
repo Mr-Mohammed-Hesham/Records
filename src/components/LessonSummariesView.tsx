@@ -49,7 +49,11 @@ import {
   buildLessonPdfPages,
   exportA4ElementsToPdf,
 } from '../utils/lessonPdf';
-import { LessonPdfPageRenderer } from './LessonPdfPageRenderer';
+import {
+  DESIGNED_COVER_SENTINEL,
+  LessonPdfPageRenderer,
+  resolveSummaryCoverInfo,
+} from './LessonPdfPageRenderer';
 import { ConfirmModal } from './ConfirmModal';
 import { useLanguage, translateGrade, translateSubject, translateTerm } from '../utils/i18n';
 
@@ -230,7 +234,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
   const [logoPosition, setLogoPosition] = useState<LessonLogoPosition>(initialLogoPrefs.logoPosition);
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string>(initialLogoPrefs.customLogoDataUrl);
   const [coverImageDataUrl, setCoverImageDataUrl] = useState<string>('');
-  const [coverImageMode, setCoverImageMode] = useState<LessonCoverImageMode>('full');
+  const [coverImageMode, setCoverImageMode] = useState<LessonCoverImageMode>('background');
   const [themeId, setThemeId] = useState<LessonPdfThemeId>('navy_gold');
 
   // Persist logo preferences for new summaries
@@ -721,7 +725,8 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
         logoChoice,
         logoPosition,
         ...(logoChoice === 'custom' && customLogoDataUrl ? { customLogoDataUrl } : {}),
-        ...(coverImageDataUrl ? { coverImageDataUrl, coverImageMode } : {}),
+        ...(coverImageDataUrl ? { coverImageDataUrl } : {}),
+        coverImageMode,
         createdAt: now,
         updatedAt: now,
       };
@@ -1008,7 +1013,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
       const updated: LessonSummaryData = {
         ...activeSummary,
         coverImageDataUrl: nextImg || undefined,
-        coverImageMode: nextImg ? nextMode : undefined,
+        coverImageMode: nextImg === DESIGNED_COVER_SENTINEL ? undefined : nextMode,
         updatedAt: new Date().toISOString(),
       };
       setActiveSummary(updated);
@@ -1035,7 +1040,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
       if (result.dataUrl.length > 820 * 1024) {
         result = await compressImageDataUrl(rawUrl, 900, 0.62);
       }
-      applyCoverImageUpdate({ coverImageDataUrl: result.dataUrl });
+      applyCoverImageUpdate({ coverImageDataUrl: result.dataUrl, coverImageMode: 'full' });
       if (activeSummary) {
         setCurrentPageIdx(0);
       }
@@ -1052,18 +1057,30 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
   };
 
   const renderCoverImageControlPanel = (compact = false) => {
-    const modeOptions: Array<{ id: LessonCoverImageMode; label: string }> = [
-      { id: 'full', label: tr('غلاف كامل بالصورة', 'Full Cover') },
-      { id: 'background', label: tr('خلفية مع النص', 'Background + Title') },
-      { id: 'banner', label: tr('صورة داخل الغلاف', 'Banner Inside') },
-    ];
+    const coverInfo = resolveSummaryCoverInfo(coverImageDataUrl);
+    const hasCustomCover = !coverInfo.isDefault && !coverInfo.isDesigned;
+    const modeOptions: Array<{ id: LessonCoverImageMode; label: string }> = coverInfo.isDefault
+      ? [
+          { id: 'background', label: tr('مع عنوان الدرس داخل الإطار', 'With Title in Frame') },
+          { id: 'full', label: tr('بدون نص (جاهز للطباعة)', 'Plain Cover (Print)') },
+        ]
+      : [
+          { id: 'full', label: tr('غلاف كامل بالصورة', 'Full Cover') },
+          { id: 'background', label: tr('خلفية مع النص', 'Background + Title') },
+          { id: 'banner', label: tr('صورة داخل الغلاف', 'Banner Inside') },
+        ];
 
     return (
       <div className={compact ? 'space-y-2' : 'pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
             <ImageIcon className="w-4 h-4 text-amber-500" />
-            <span>{tr('صورة غلاف المذكرة (اختياري):', 'Custom Cover Image (Optional):')}</span>
+            <span>{tr('غلاف المذكرة:', 'Booklet Cover:')}</span>
+            {coverInfo.isDefault && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                {tr('افتراضي', 'Default')}
+              </span>
+            )}
           </label>
           <input
             ref={coverFileInputRef}
@@ -1076,49 +1093,60 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
               e.target.value = '';
             }}
           />
-          {!coverImageDataUrl ? (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => coverFileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[11px] font-bold transition cursor-pointer"
             >
               <UploadCloud className="w-3.5 h-3.5" />
-              <span>{tr('إضافة صورة غلاف', 'Upload Cover Image')}</span>
+              <span>{hasCustomCover ? tr('تغيير الغلاف من الجهاز', 'Change from Device') : tr('اختيار غلاف آخر من الجهاز', 'Choose Cover from Device')}</span>
             </button>
-          ) : (
-            <div className="flex items-center gap-2">
+            {!coverInfo.isDefault && (
               <button
                 type="button"
-                onClick={() => coverFileInputRef.current?.click()}
-                className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                onClick={() => {
+                  applyCoverImageUpdate({ coverImageDataUrl: '', coverImageMode: 'background' });
+                  if (activeSummary) setCurrentPageIdx(0);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer"
               >
-                {tr('تغيير الصورة', 'Change')}
+                {tr('استعادة الافتراضي', 'Reset Default')}
               </button>
+            )}
+            {!coverInfo.isDesigned && (
               <button
                 type="button"
-                onClick={() => applyCoverImageUpdate({ coverImageDataUrl: '' })}
-                className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                onClick={() => {
+                  applyCoverImageUpdate({ coverImageDataUrl: DESIGNED_COVER_SENTINEL });
+                  if (activeSummary) setCurrentPageIdx(0);
+                }}
+                className="text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:underline px-1 cursor-pointer"
               >
-                {tr('إزالة الغلاف', 'Remove')}
+                {tr('غلاف ملون', 'Colored Cover')}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        {coverImageDataUrl && (
+        {coverInfo.url && (
           <div className={`flex ${compact ? 'flex-wrap items-center gap-2.5' : 'items-center gap-3 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700'}`}>
             <img
-              src={coverImageDataUrl}
+              src={coverInfo.url}
               alt="Cover preview"
-              className="w-12 h-16 rounded-lg object-cover border border-slate-300 dark:border-slate-600 shadow-xs shrink-0 bg-white"
+              className={`w-12 h-16 rounded-lg border border-slate-300 dark:border-slate-600 shadow-xs shrink-0 bg-white ${
+                coverInfo.isDefault ? 'object-contain' : 'object-cover'
+              }`}
             />
             <div className="flex flex-col gap-1.5 min-w-0">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                {tr('طريقة عرض صورة الغلاف:', 'Cover Display Style:')}
+                {coverInfo.isDefault
+                  ? tr('طريقة عرض الغلاف الافتراضي:', 'Default Cover Display:')
+                  : tr('طريقة عرض صورة الغلاف:', 'Cover Display Style:')}
               </span>
               <div className="flex flex-wrap gap-1">
                 {modeOptions.map((m) => {
-                  const selected = coverImageMode === m.id;
+                  const selected = coverImageMode === m.id || (coverInfo.isDefault && m.id === 'background' && coverImageMode !== 'full');
                   return (
                     <button
                       key={m.id}
@@ -2224,21 +2252,29 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
                     key={sum.id}
                     className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden flex flex-col justify-between"
                   >
-                    {sum.coverImageDataUrl ? (
-                      <div className="h-24 w-full relative overflow-hidden bg-slate-200 dark:bg-slate-800">
-                        <img
-                          src={sum.coverImageDataUrl}
-                          alt={sum.title}
-                          className="w-full h-full object-cover"
+                    {(() => {
+                      const cardCover = resolveSummaryCoverInfo(sum.coverImageDataUrl);
+                      if (cardCover.url) {
+                        return (
+                          <div className={`h-24 w-full relative overflow-hidden ${cardCover.isDefault ? 'bg-white border-b border-slate-100 dark:border-slate-800' : 'bg-slate-200 dark:bg-slate-800'}`}>
+                            <img
+                              src={cardCover.url}
+                              alt={sum.title}
+                              className={`w-full h-full ${cardCover.isDefault ? 'object-contain' : 'object-cover'}`}
+                            />
+                            {!cardCover.isDefault && (
+                              <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/40 to-transparent" />
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          className="h-2.5 w-full"
+                          style={{ background: theme.isPrintClean ? theme.primary : theme.coverBg }}
                         />
-                        <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/40 to-transparent" />
-                      </div>
-                    ) : (
-                      <div
-                        className="h-2.5 w-full"
-                        style={{ background: theme.isPrintClean ? theme.primary : theme.coverBg }}
-                      />
-                    )}
+                      );
+                    })()}
                     <div className="p-5 space-y-3 flex-1">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-black px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300">
@@ -2290,7 +2326,12 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
                               setCustomLogoDataUrl(sum.customLogoDataUrl);
                             }
                             setCoverImageDataUrl(sum.coverImageDataUrl || '');
-                            setCoverImageMode(sum.coverImageMode || 'full');
+                            setCoverImageMode(
+                              sum.coverImageMode ||
+                                (sum.coverImageDataUrl && sum.coverImageDataUrl !== DESIGNED_COVER_SENTINEL
+                                  ? 'full'
+                                  : 'background')
+                            );
                             setCurrentPageIdx(0);
                             setActiveTab('create');
                           }}
