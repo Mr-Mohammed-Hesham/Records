@@ -143,8 +143,13 @@ import { StructureReminderModal } from './components/StructureReminderModal';
 import {
   computeStructureExamAlerts,
   StructureSmartAlert,
+  ReadAlertsMap,
   isDailyAlertsDismissedToday,
   setDailyAlertsDismissedToday,
+  loadReadAlertsMap,
+  markAlertAsRead,
+  markAllAlertsAsRead,
+  unmarkAlertAsRead,
 } from './utils/smartAlerts';
 import { Footer } from './components/Footer';
 
@@ -407,6 +412,9 @@ export default function App() {
 
   const [dailyAlertsDismissed, setDailyAlertsDismissed] =
     useState<boolean>(() => isDailyAlertsDismissedToday());
+
+  const [readAlertsMap, setReadAlertsMap] =
+    useState<ReadAlertsMap>(() => loadReadAlertsMap());
 
   const [globalReminderState, setGlobalReminderState] = useState<{
     isOpen: boolean;
@@ -2411,9 +2419,19 @@ export default function App() {
      SMART DAILY ALERTS & GLOBAL WHATSAPP REMINDERS
      ======================================================= */
 
-  const smartAlerts = React.useMemo(
+  const allSmartAlerts = React.useMemo(
     () => computeStructureExamAlerts(structures, structureProgress, students),
     [structures, structureProgress, students]
+  );
+
+  const smartAlerts = React.useMemo(
+    () => allSmartAlerts.filter((a) => !readAlertsMap[a.id]),
+    [allSmartAlerts, readAlertsMap]
+  );
+
+  const readSmartAlerts = React.useMemo(
+    () => allSmartAlerts.filter((a) => Boolean(readAlertsMap[a.id])),
+    [allSmartAlerts, readAlertsMap]
   );
 
   const urgentAlertsCount = React.useMemo(
@@ -2424,6 +2442,38 @@ export default function App() {
   const handleToggleDailyAlertsDismiss = (dismissed: boolean) => {
     setDailyAlertsDismissed(dismissed);
     setDailyAlertsDismissedToday(dismissed);
+  };
+
+  const handleMarkAlertAsRead = (alertId: string) => {
+    setReadAlertsMap((prev) => markAlertAsRead(alertId, prev));
+    addToast(
+      tr(
+        'تم تحديد الإشعار كمقروء وانتهت فعاليته',
+        'Notification marked as read and deactivated'
+      ),
+      'info'
+    );
+  };
+
+  const handleMarkAllAlertsAsRead = () => {
+    const ids = smartAlerts.map((a) => a.id);
+    if (ids.length === 0) return;
+    setReadAlertsMap((prev) => markAllAlertsAsRead(ids, prev));
+    addToast(
+      tr(
+        `تم تحديد ${ids.length} إشعار كمقروء وانتهت فعاليتها`,
+        `Marked ${ids.length} notifications as read and deactivated them`
+      ),
+      'success'
+    );
+  };
+
+  const handleRestoreReadAlert = (alertId: string) => {
+    setReadAlertsMap((prev) => unmarkAlertAsRead(alertId, prev));
+    addToast(
+      tr('تمت إعادة تفعيل الإشعار', 'Notification reactivated'),
+      'info'
+    );
   };
 
   const handleOpenBulkReminderFromAlert = (
@@ -2698,9 +2748,9 @@ export default function App() {
       {/* =================================================
           UNIFIED PLATFORM SWITCHER BAR (4 Sections)
           ================================================= */}
-      <div className="bg-slate-900 dark:bg-slate-950 text-white border-b border-amber-500/30 px-2.5 sm:px-4 lg:px-6 py-1.5 z-50">
-        <div className="w-full max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full">
+      <div className="bg-slate-900 dark:bg-slate-950 text-white border-b border-amber-500/30 px-2 sm:px-4 lg:px-6 py-1.5 z-50 w-full">
+        <div className="w-full max-w-[1600px] mx-auto flex items-center justify-between gap-2 min-w-0">
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar touch-pan-x py-0.5">
             <button
               type="button"
               onClick={() => {
@@ -2812,10 +2862,10 @@ export default function App() {
           ================================================= */}
 
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors w-full">
-        <div className="w-full max-w-[1600px] mx-auto px-2.5 sm:px-4 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+        <div className="w-full max-w-[1600px] mx-auto px-2 sm:px-4 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
 
           {/* Brand */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               onClick={() =>
                 setMobileMenuOpen(
@@ -2824,6 +2874,7 @@ export default function App() {
               }
               className="p-1.5 sm:p-2 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl lg:hidden cursor-pointer shrink-0"
               title="القائمة"
+              aria-label="القائمة"
             >
               {mobileMenuOpen ? (
                 <X className="w-5 h-5" />
@@ -2838,7 +2889,7 @@ export default function App() {
                   'dashboard'
                 )
               }
-              className="flex items-center gap-1.5 sm:gap-3 cursor-pointer group min-w-0"
+              className="flex items-center gap-1.5 sm:gap-3 cursor-pointer group shrink-0"
             >
               <div className="relative w-8 h-8 sm:w-10 sm:h-10 rounded-xl p-0.5 bg-gradient-to-br from-amber-400 via-orange-500 to-amber-600 shadow-md shadow-amber-500/20 shrink-0 overflow-hidden">
                 <img
@@ -2849,23 +2900,23 @@ export default function App() {
                 />
               </div>
 
-              <div className="min-w-0">
-                <div className="text-amber-500 font-extrabold text-xs sm:text-base leading-tight font-sans tracking-wide truncate">
+              <div className="hidden sm:block min-w-0">
+                <div className="text-amber-500 font-extrabold text-sm sm:text-base leading-tight font-sans tracking-wide truncate">
                   Mr. Mohamed{' '}
                   <span className="text-slate-900 dark:text-white font-black">
                     Hesham
                   </span>
                 </div>
 
-                <p className="text-[10px] text-slate-400 dark:text-slate-400 hidden sm:block tracking-wider font-sans">
+                <p className="text-[10px] text-slate-400 dark:text-slate-400 tracking-wider font-sans">
                   Academic Records & Management
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Header Tools */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Header Tools (scrollable on narrow phones so every icon is always reachable) */}
+          <div className="flex-1 min-w-0 flex items-center justify-start sm:justify-end gap-1 sm:gap-2 overflow-x-auto no-scrollbar touch-pan-x py-1">
 
             {/* Global Bilingual Switcher (Egypt Flag for Arabic / EN) */}
             <LanguageSwitcher variant="compact" />
@@ -2875,14 +2926,15 @@ export default function App() {
               id="btn-smart-alerts-bell"
               type="button"
               onClick={() => setIsAlertsDrawerOpen(true)}
-              className={`relative px-2 py-1.5 sm:px-2.5 sm:py-2 border rounded-xl text-xs font-bold flex items-center gap-1 transition-all shadow-xs cursor-pointer shrink-0 ${
+              className={`relative px-1.5 py-1.5 sm:px-2.5 sm:py-2 border rounded-xl text-xs font-bold flex items-center gap-1 transition-all shadow-xs cursor-pointer shrink-0 ${
                 smartAlerts.length > 0
                   ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
               title={tr('مركز التنبيهات الذكية اليومية والتذكير الجماعي عبر واتساب', 'Daily Smart Alerts & WhatsApp Bulk Reminders')}
+              aria-label={tr('التنبيهات', 'Alerts')}
             >
-              <BellRing className={`w-4 h-4 ${urgentAlertsCount > 0 ? 'text-rose-500' : 'text-amber-500'}`} />
+              <BellRing className={`w-4 h-4 shrink-0 ${urgentAlertsCount > 0 ? 'text-rose-500' : 'text-amber-500'}`} />
               <span className="hidden xl:inline">{tr('التنبيهات', 'Alerts')}</span>
               {smartAlerts.length > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-mono tabular-nums text-[10px] font-black leading-tight">
@@ -2896,12 +2948,12 @@ export default function App() {
               id="btn-refresh-platform"
               onClick={handleRefreshPlatform}
               disabled={isRefreshingPlatform}
-              className="px-2 py-1.5 sm:px-3 sm:py-2 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs sm:text-sm font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center gap-1 sm:gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+              className="p-1.5 sm:px-3 sm:py-2 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs sm:text-sm font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center gap-1 sm:gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
               title={tr('تحديث المنصة ومزامنة أحدث السجلات', 'Sync & Refresh Platform')}
+              aria-label={tr('تحديث المنصة', 'Refresh')}
             >
-              <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 ${isRefreshingPlatform ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 text-amber-500 shrink-0 ${isRefreshingPlatform ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{tr('تحديث المنصة', 'Refresh')}</span>
-              <span className="sm:hidden text-[11px] font-bold">{tr('تحديث', 'Sync')}</span>
             </button>
 
             {/* Install Button */}
@@ -2926,6 +2978,7 @@ export default function App() {
                   ? tr('التبديل إلى الوضع الفاتح', 'Switch to Light Mode')
                   : tr('التبديل إلى الوضع الليلي', 'Switch to Dark Mode')
               }
+              aria-label={tr('تغيير المظهر', 'Toggle Theme')}
             >
               {theme ===
               'dark' ? (
@@ -2940,6 +2993,7 @@ export default function App() {
               onClick={() => setIsSearchModalOpen(true)}
               className="sm:hidden p-1.5 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs transition cursor-pointer shrink-0"
               title={tr('بحث سريع', 'Quick Search')}
+              aria-label={tr('بحث سريع', 'Quick Search')}
             >
               <Search className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             </button>
@@ -2981,7 +3035,7 @@ export default function App() {
 
             {/* User */}
             {currentUser && (
-              <div className="flex items-center gap-1 sm:gap-2 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 p-1 sm:py-1.5 sm:px-2.5 rounded-xl text-xs shrink-0">
+              <div className="flex items-center gap-1 sm:gap-2 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 p-0.5 sm:py-1.5 sm:px-2.5 rounded-xl text-xs shrink-0">
 
                 {currentUser.photoURL ? (
                   <img
@@ -2989,10 +3043,10 @@ export default function App() {
                       currentUser.photoURL
                     }
                     alt=""
-                    className="w-5 h-5 rounded-full object-cover shrink-0"
+                    className="hidden sm:block w-5 h-5 rounded-full object-cover shrink-0"
                   />
                 ) : (
-                  <div className="w-5 h-5 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+                  <div className="hidden sm:flex w-5 h-5 rounded-full bg-amber-600 text-white items-center justify-center text-[10px] font-bold shrink-0">
                     {currentUser
                       .displayName?.[0] ||
                       currentUser
@@ -3017,8 +3071,9 @@ export default function App() {
                   onClick={
                     requestGoogleLogout
                   }
-                  className="px-2 py-1 text-rose-600 dark:text-rose-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/40 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0 text-xs font-bold active:scale-95 shadow-xs"
+                  className="p-1.5 sm:px-2 sm:py-1 text-rose-600 dark:text-rose-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/40 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0 text-xs font-bold active:scale-95 shadow-xs"
                   title={tr('تسجيل الخروج من الحساب', 'Sign Out')}
+                  aria-label={tr('تسجيل الخروج', 'Sign Out')}
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">{tr('تسجيل الخروج', 'Sign Out')}</span>
@@ -3436,6 +3491,8 @@ export default function App() {
               onRemindStructureBucket={handleOpenBucketReminderFromDashboard}
               onUpdateStructureExamDate={handleUpdateStructureExamDate}
               onCreateTaskFromAlert={handleCreateTaskFromAlert}
+              onMarkAlertAsRead={handleMarkAlertAsRead}
+              onMarkAllAlertsAsRead={handleMarkAllAlertsAsRead}
               teacherTasks={teacherTasks}
               teacherNotes={teacherNotes}
               onSaveTask={saveTeacherTask}
@@ -3878,11 +3935,16 @@ export default function App() {
         isOpen={isAlertsDrawerOpen}
         onClose={() => setIsAlertsDrawerOpen(false)}
         alerts={smartAlerts}
+        readAlerts={readSmartAlerts}
+        readAlertsMap={readAlertsMap}
         teacherName={settings?.teacherName}
         onOpenBulkReminder={handleOpenBulkReminderFromAlert}
         onUpdateStructureExamDate={handleUpdateStructureExamDate}
         onCreateTaskFromAlert={handleCreateTaskFromAlert}
         onNavigateToStructures={() => navigateTo('structures')}
+        onMarkAlertAsRead={handleMarkAlertAsRead}
+        onMarkAllAlertsAsRead={handleMarkAllAlertsAsRead}
+        onRestoreReadAlert={handleRestoreReadAlert}
       />
 
       {globalReminderState.isOpen && globalReminderState.structure && (

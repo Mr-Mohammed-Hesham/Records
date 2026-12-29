@@ -95,6 +95,75 @@ export function setDailyAlertsDismissedToday(dismissed: boolean): void {
   }
 }
 
+const READ_ALERTS_STORAGE_KEY = 'mmh_read_smart_alerts_v1';
+
+export type ReadAlertsMap = Record<string, string>; // alertId -> ISO timestamp when marked as read
+
+export function loadReadAlertsMap(): ReadAlertsMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(READ_ALERTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const cleaned: ReadAlertsMap = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string' && k.trim()) {
+          cleaned[k] = v;
+        }
+      }
+      return cleaned;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+export function saveReadAlertsMap(map: ReadAlertsMap): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(READ_ALERTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function markAlertAsRead(
+  alertId: string,
+  current: ReadAlertsMap
+): ReadAlertsMap {
+  const next: ReadAlertsMap = {
+    ...current,
+    [alertId]: new Date().toISOString(),
+  };
+  saveReadAlertsMap(next);
+  return next;
+}
+
+export function markAllAlertsAsRead(
+  alertIds: string[],
+  current: ReadAlertsMap
+): ReadAlertsMap {
+  const now = new Date().toISOString();
+  const next: ReadAlertsMap = { ...current };
+  alertIds.forEach((id) => {
+    if (id) next[id] = now;
+  });
+  saveReadAlertsMap(next);
+  return next;
+}
+
+export function unmarkAlertAsRead(
+  alertId: string,
+  current: ReadAlertsMap
+): ReadAlertsMap {
+  const next: ReadAlertsMap = { ...current };
+  delete next[alertId];
+  saveReadAlertsMap(next);
+  return next;
+}
+
 function resolveLatestAttempt(
   attempts: StudentStructureProgress[]
 ): StudentStructureProgress | null {

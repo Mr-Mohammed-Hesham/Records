@@ -15,10 +15,13 @@ import {
   Layers,
   EyeOff,
   Eye,
+  CheckCheck,
+  RotateCcw,
 } from 'lucide-react';
 import {
   StructureSmartAlert,
   SmartAlertSeverity,
+  ReadAlertsMap,
   getTodayLocalDateKey,
 } from '../utils/smartAlerts';
 import { normalizeWhatsAppNumber } from './StructureReminderModal';
@@ -87,6 +90,8 @@ export interface SmartAlertsDashboardBannerProps {
   ) => Promise<void>;
   onCreateTaskFromAlert?: (alert: StructureSmartAlert) => Promise<void>;
   onOpenStructures?: () => void;
+  onMarkAlertAsRead?: (alertId: string) => void;
+  onMarkAllAlertsAsRead?: () => void;
 }
 
 export const SmartAlertsDashboardBanner: React.FC<
@@ -100,6 +105,8 @@ export const SmartAlertsDashboardBanner: React.FC<
   onUpdateStructureExamDate,
   onCreateTaskFromAlert,
   onOpenStructures,
+  onMarkAlertAsRead,
+  onMarkAllAlertsAsRead,
 }) => {
   const { lang, tr } = useLanguage();
   const [editingDateId, setEditingDateId] = useState<string | null>(null);
@@ -232,6 +239,20 @@ export const SmartAlertsDashboardBanner: React.FC<
             <BellRing className="w-3.5 h-3.5" />
             <span>{tr(`عرض كل التنبيهات (${alerts.length})`, `View All Alerts (${alerts.length})`)}</span>
           </button>
+          {onMarkAllAlertsAsRead && (
+            <button
+              type="button"
+              onClick={onMarkAllAlertsAsRead}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 font-bold text-[11px] cursor-pointer transition whitespace-nowrap"
+              title={tr(
+                'تحديد جميع الإشعارات كمقروءة وإنهاء فعاليتها',
+                'Mark all notifications as read and deactivate them'
+              )}
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>{tr('تحديد الكل كمقروء', 'Mark All Read')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleDismissToday(true)}
@@ -403,6 +424,20 @@ export const SmartAlertsDashboardBanner: React.FC<
                     )}
                   </button>
                 )}
+                {onMarkAlertAsRead && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkAlertAsRead(alert.id)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-bold text-[11px] cursor-pointer transition whitespace-nowrap"
+                    title={tr(
+                      'تحديد كمقروء لإنهاء فعالية هذا الإشعار',
+                      'Mark as read to deactivate this notification'
+                    )}
+                  >
+                    <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tr('مقروء', 'Read')}</span>
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -416,6 +451,8 @@ export interface SmartAlertsDrawerModalProps {
   isOpen: boolean;
   onClose: () => void;
   alerts: StructureSmartAlert[];
+  readAlerts?: StructureSmartAlert[];
+  readAlertsMap?: ReadAlertsMap;
   teacherName?: string;
   onOpenBulkReminder: (
     alert: StructureSmartAlert,
@@ -427,20 +464,28 @@ export interface SmartAlertsDrawerModalProps {
   ) => Promise<void>;
   onCreateTaskFromAlert: (alert: StructureSmartAlert) => Promise<void>;
   onNavigateToStructures: () => void;
+  onMarkAlertAsRead?: (alertId: string) => void;
+  onMarkAllAlertsAsRead?: () => void;
+  onRestoreReadAlert?: (alertId: string) => void;
 }
 
 export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
   isOpen,
   onClose,
   alerts,
+  readAlerts = [],
+  readAlertsMap = {},
   teacherName = 'أ/ محمد هشام',
   onOpenBulkReminder,
   onUpdateStructureExamDate,
   onCreateTaskFromAlert,
   onNavigateToStructures,
+  onMarkAlertAsRead,
+  onMarkAllAlertsAsRead,
+  onRestoreReadAlert,
 }) => {
   const { lang, dir, tr } = useLanguage();
-  const [severityFilter, setSeverityFilter] = useState<'all' | SmartAlertSeverity>('all');
+  const [severityFilter, setSeverityFilter] = useState<'all' | SmartAlertSeverity | 'read'>('all');
   const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null);
   const [editingDateId, setEditingDateId] = useState<string | null>(null);
   const [draftDate, setDraftDate] = useState('');
@@ -448,10 +493,13 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [addedTaskIds, setAddedTaskIds] = useState<Set<string>>(new Set());
 
+  const isViewingReadTab = severityFilter === 'read';
+
   const filteredAlerts = useMemo(() => {
+    if (severityFilter === 'read') return readAlerts;
     if (severityFilter === 'all') return alerts;
     return alerts.filter((a) => a.severity === severityFilter);
-  }, [alerts, severityFilter]);
+  }, [alerts, readAlerts, severityFilter]);
 
   if (!isOpen) return null;
 
@@ -538,11 +586,11 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
         </div>
 
         {/* Filter Bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="px-3 sm:px-6 py-2.5 sm:py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x max-w-full pb-0.5">
             {(
               [
-                { id: 'all', label: tr(`الكل (${alerts.length})`, `All (${alerts.length})`) },
+                { id: 'all', label: tr(`النشطة (${alerts.length})`, `Active (${alerts.length})`) },
                 {
                   id: 'critical',
                   label: tr(
@@ -560,17 +608,24 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
                 {
                   id: 'needs_attention',
                   label: tr(
-                    `بدون موعد / متابعة (${alerts.filter((a) => a.severity === 'needs_attention').length})`,
-                    `Unscheduled (${alerts.filter((a) => a.severity === 'needs_attention').length})`
+                    `متابعة (${alerts.filter((a) => a.severity === 'needs_attention').length})`,
+                    `Follow-up (${alerts.filter((a) => a.severity === 'needs_attention').length})`
                   ),
                 },
-              ] as Array<{ id: 'all' | SmartAlertSeverity; label: string }>
+                {
+                  id: 'read',
+                  label: tr(
+                    `المقروءة / المنتهية (${readAlerts.length})`,
+                    `Read / Expired (${readAlerts.length})`
+                  ),
+                },
+              ] as Array<{ id: 'all' | SmartAlertSeverity | 'read'; label: string }>
             ).map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setSeverityFilter(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition whitespace-nowrap ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0 ${
                   severityFilter === f.id
                     ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -581,32 +636,56 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onNavigateToStructures();
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold cursor-pointer"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>{tr('فتح قسم الهياكل', 'Open Structures')}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {!isViewingReadTab && alerts.length > 0 && onMarkAllAlertsAsRead && (
+              <button
+                type="button"
+                onClick={onMarkAllAlertsAsRead}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer transition whitespace-nowrap"
+                title={tr(
+                  'تحديد جميع الإشعارات النشطة كمقروءة لإنهاء فعاليتها',
+                  'Mark all active alerts as read to expire them'
+                )}
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span>{tr('تحديد الكل كمقروء', 'Mark All Read')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onNavigateToStructures();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>{tr('فتح قسم الهياكل', 'Open Structures')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div className="p-3 sm:p-6 overflow-y-auto space-y-3 sm:space-y-4 flex-1">
           {filteredAlerts.length === 0 ? (
             <div className="py-12 text-center space-y-2 text-slate-400">
               <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500" />
               <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                {tr('لا توجد تنبيهات مطابقة حالياً', 'No matching alerts right now')}
+                {isViewingReadTab
+                  ? tr('لا توجد إشعارات مقروءة أو منتهية حالياً', 'No read or expired notifications yet')
+                  : tr('لا توجد تنبيهات نشطة مطابقة حالياً', 'No matching active alerts right now')}
               </p>
               <p className="text-xs">
-                {tr(
-                  'جميع الهياكل في هذا النطاق إما مكتملة أو لم يحن موعد تنبيهها بعد.',
-                  'All structures in this range are completed or not yet due.'
-                )}
+                {isViewingReadTab
+                  ? tr(
+                      'أي إشعار تحدده كمقروء سينتقل هنا وتنتهي فعاليته فوراً.',
+                      'Any notification marked as read moves here and becomes inactive.'
+                    )
+                  : tr(
+                      'جميع الهياكل في هذا النطاق إما مكتملة أو تم تحديد إشعاراتها كمقروءة.',
+                      'All structures in this range are completed or marked as read.'
+                    )}
               </p>
             </div>
           ) : (
@@ -615,19 +694,43 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
               const isExpanded = expandedAlertId === alert.id;
               const isEditingDate = editingDateId === alert.structure.id;
               const isTaskAdded = addedTaskIds.has(alert.id);
+              const readAtIso = readAlertsMap[alert.id];
+              const isReadItem = Boolean(readAtIso);
+              const readDateLabel = readAtIso
+                ? new Date(readAtIso).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })
+                : '';
 
               return (
                 <div
                   key={alert.id}
-                  className={`rounded-2xl border p-4 space-y-3 ${st.cardBg}`}
+                  className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition ${
+                    isReadItem
+                      ? 'bg-slate-50/90 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 opacity-80'
+                      : st.cardBg
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className={`px-2 py-0.5 rounded-lg border font-black ${st.badge}`}>
-                          {lang === 'ar' ? st.labelAr : st.labelEn}
-                        </span>
-                        <span className={`font-mono tabular-nums font-black ${st.countdownClass}`}>
+                        {isReadItem ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 font-black">
+                            <CheckCheck className="w-3 h-3" />
+                            <span>{tr('مقروء — انتهت فعاليته', 'Read — Expired')}</span>
+                          </span>
+                        ) : (
+                          <span className={`px-2 py-0.5 rounded-lg border font-black ${st.badge}`}>
+                            {lang === 'ar' ? st.labelAr : st.labelEn}
+                          </span>
+                        )}
+                        {isReadItem && readDateLabel && (
+                          <span className="font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
+                            {readDateLabel}
+                          </span>
+                        )}
+                        <span className={`font-mono tabular-nums font-black ${isReadItem ? 'text-slate-500 dark:text-slate-400' : st.countdownClass}`}>
                           {alert.countdownLabel}
                         </span>
                         <span className="text-slate-400">·</span>
@@ -727,6 +830,34 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {isReadItem ? (
+                          onRestoreReadAlert && (
+                            <button
+                              type="button"
+                              onClick={() => onRestoreReadAlert(alert.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-amber-700 dark:text-amber-300 hover:border-amber-400 font-black text-xs cursor-pointer transition"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>{tr('إعادة تفعيل الإشعار', 'Reactivate')}</span>
+                            </button>
+                          )
+                        ) : (
+                          onMarkAlertAsRead && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkAlertAsRead(alert.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white font-black text-xs cursor-pointer transition"
+                              title={tr(
+                                'تحديد الإشعار كمقروء لإنهاء فعاليته وإزالته من العداد',
+                                'Mark as read to expire this alert and remove it from the badge'
+                              )}
+                            >
+                              <CheckCheck className="w-4 h-4" />
+                              <span>{tr('تحديد كمقروء', 'Mark as Read')}</span>
+                            </button>
+                          )
+                        )}
+
                         <button
                           type="button"
                           onClick={() =>
@@ -761,26 +892,28 @@ export const SmartAlertsDrawerModal: React.FC<SmartAlertsDrawerModalProps> = ({
                           </span>
                         </button>
 
-                        <button
-                          type="button"
-                          disabled={isTaskAdded}
-                          onClick={async () => {
-                            await onCreateTaskFromAlert(alert);
-                            setAddedTaskIds((prev) => new Set([...prev, alert.id]));
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer hover:border-amber-400 disabled:opacity-60"
-                        >
-                          {isTaskAdded ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <ListPlus className="w-3.5 h-3.5 text-amber-500" />
-                          )}
-                          <span>
-                            {isTaskAdded
-                              ? tr('تمت الإضافة للمهام', 'Added to Tasks')
-                              : tr('إضافة كمهمة', 'Add as Task')}
-                          </span>
-                        </button>
+                        {!isReadItem && (
+                          <button
+                            type="button"
+                            disabled={isTaskAdded}
+                            onClick={async () => {
+                              await onCreateTaskFromAlert(alert);
+                              setAddedTaskIds((prev) => new Set([...prev, alert.id]));
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer hover:border-amber-400 disabled:opacity-60"
+                          >
+                            {isTaskAdded ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <ListPlus className="w-3.5 h-3.5 text-amber-500" />
+                            )}
+                            <span>
+                              {isTaskAdded
+                                ? tr('تمت الإضافة للمهام', 'Added to Tasks')
+                                : tr('إضافة كمهمة', 'Add as Task')}
+                            </span>
+                          </button>
+                        )}
 
                         <button
                           type="button"

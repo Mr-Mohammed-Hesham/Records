@@ -74,6 +74,8 @@ interface DashboardViewProps {
     examDate: string
   ) => Promise<void>;
   onCreateTaskFromAlert?: (alert: StructureSmartAlert) => Promise<void>;
+  onMarkAlertAsRead?: (alertId: string) => void;
+  onMarkAllAlertsAsRead?: () => void;
   teacherTasks?: TeacherTask[];
   teacherNotes?: TeacherNote[];
   onSaveTask?: (task: Omit<TeacherTask, 'id'> & { id?: string }) => Promise<TeacherTask>;
@@ -105,6 +107,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRemindStructureBucket,
   onUpdateStructureExamDate,
   onCreateTaskFromAlert,
+  onMarkAlertAsRead,
+  onMarkAllAlertsAsRead,
   teacherTasks = [],
   teacherNotes = [],
   onSaveTask,
@@ -419,6 +423,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onOpenBulkReminder={(alert, mode) => onOpenBulkReminder?.(alert, mode)}
         onUpdateStructureExamDate={onUpdateStructureExamDate}
         onCreateTaskFromAlert={onCreateTaskFromAlert}
+        onMarkAlertAsRead={onMarkAlertAsRead}
+        onMarkAllAlertsAsRead={onMarkAllAlertsAsRead}
         onOpenStructures={() => onNavigate('structures')}
       />
 
