@@ -31,9 +31,29 @@ if (typeof window !== 'undefined') {
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
-        console.debug('Service Worker registration bypassed:', err);
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let isRefreshing = false;
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !isRefreshing) {
+          isRefreshing = true;
+          window.location.reload();
+        }
       });
+
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              reg.update().catch(() => {});
+            }
+          });
+        })
+        .catch((err) => {
+          console.debug('Service Worker registration bypassed:', err);
+        });
     });
   }
 }

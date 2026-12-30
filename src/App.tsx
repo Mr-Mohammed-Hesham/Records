@@ -2335,7 +2335,15 @@ export default function App() {
       setLessonSummaries(freshData.lessonSummaries || []);
       setLessonVideos(freshData.lessonVideos || []);
 
-      // Also refresh service worker caches if present
+      // Also refresh service worker & clear stale caches so latest deployed UI appears
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        try {
+          const cacheKeys = await caches.keys();
+          await Promise.all(cacheKeys.map((key) => caches.delete(key)));
+        } catch (cacheErr) {
+          console.debug('Cache clear skipped:', cacheErr);
+        }
+      }
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         try {
           const registrations = await navigator.serviceWorker.getRegistrations();
@@ -2934,6 +2942,19 @@ export default function App() {
 
             {/* Global Bilingual Switcher (Egypt Flag for Arabic / EN) */}
             <LanguageSwitcher variant="compact" />
+
+            {/* Quick Live Quran Radio Button (always visible on phone & laptop) */}
+            <button
+              id="btn-quran-radio-header"
+              type="button"
+              onClick={() => openQuranRadioModal()}
+              className="p-1.5 sm:px-2.5 sm:py-2 border border-emerald-500/35 dark:border-emerald-500/40 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+              title={tr('إذاعة القرآن الكريم مباشر', 'Live Quran Radio')}
+              aria-label={tr('إذاعة القرآن الكريم', 'Quran Radio')}
+            >
+              <Radio className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="hidden xl:inline">{tr('إذاعة القرآن', 'Radio')}</span>
+            </button>
 
             {/* Global Smart Daily Alerts Bell Button */}
             <button
