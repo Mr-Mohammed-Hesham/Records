@@ -12,7 +12,7 @@ export const DESIGNED_COVER_SENTINEL = 'none';
 export function getDefaultSummaryCoverUrl(): string {
   const base = (import.meta.env.BASE_URL || '/').toString();
   const prefix = base.endsWith('/') ? base : `${base}/`;
-  return `${prefix}assets/aistudio/Cover_677be863.jpeg`;
+  return `${prefix}default-summary-cover.jpeg`;
 }
 
 export function resolveSummaryCoverInfo(coverImageDataUrl?: string): {
