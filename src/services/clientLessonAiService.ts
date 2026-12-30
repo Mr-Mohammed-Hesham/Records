@@ -43,13 +43,84 @@ export interface ClientLessonVideoPayload {
 }
 
 const CLIENT_TEXT_MODELS = [
-  'gemini-3.7-flash',
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
   'gemini-3.5-flash',
-  'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
   'gemini-flash-latest',
   'gemini-flash-lite-latest',
 ];
+
+const BLOCKED_DISCOVERY_SUBSTRINGS = [
+  'embedding',
+  'aqa',
+  'imagen',
+  'image',
+  'veo',
+  'lyria',
+  'tts',
+  'live',
+  'audio',
+  'video',
+  'robotics',
+  'computer-use',
+  'gemini-1.5',
+  'gemini-2.0',
+  'gemini-pro',
+  'gemini-3.8-flash',
+];
+
+let cachedModelDiscovery: { apiKey: string; models: string[]; ts: number } | null = null;
+
+async function discoverClientTextModels(apiKey: string): Promise<string[]> {
+  if (
+    cachedModelDiscovery &&
+    cachedModelDiscovery.apiKey === apiKey &&
+    Date.now() - cachedModelDiscovery.ts < 5 * 60 * 1000
+  ) {
+    return cachedModelDiscovery.models;
+  }
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return CLIENT_TEXT_MODELS;
+    const data = await res.json();
+    if (!Array.isArray(data?.models)) return CLIENT_TEXT_MODELS;
+
+    const supported = data.models
+      .filter(
+        (m: any) =>
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent')
+      )
+      .map((m: any) => String(m?.name || '').replace(/^models\//, ''))
+      .filter(
+        (name: string) =>
+          Boolean(name) &&
+          name.startsWith('gemini') &&
+          !BLOCKED_DISCOVERY_SUBSTRINGS.some((sub) => name.toLowerCase().includes(sub))
+      );
+
+    if (supported.length === 0) return CLIENT_TEXT_MODELS;
+
+    const prioritized = CLIENT_TEXT_MODELS.filter((m) => supported.includes(m));
+    const extras = supported
+      .filter((m: string) => !prioritized.includes(m) && /flash|helium|hydrogen/i.test(m))
+      .slice(0, 6);
+    const merged = [...prioritized, ...extras];
+    const finalList = merged.length > 0 ? merged : CLIENT_TEXT_MODELS;
+    cachedModelDiscovery = { apiKey, models: finalList, ts: Date.now() };
+    return finalList;
+  } catch {
+    return CLIENT_TEXT_MODELS;
+  }
+}
 
 const CLIENT_TTS_MODELS = [
   'gemini-2.5-flash-preview-tts',
@@ -300,80 +371,165 @@ async function callClientGeminiJson(
   apiKey: string,
   systemInstruction: string,
   parts: any[],
-  maxOutputTokens = 16384
+  maxOutputTokens = 16384,
+  language: LessonSummaryLanguage = 'ar'
 ): Promise<any> {
+  const candidateModels = await discoverClientTextModels(apiKey);
   let lastError: Error | null = null;
+  let sawHighDemand = false;
+  let sawRateLimit = false;
+  let sawNetworkError = false;
 
-  for (const model of CLIENT_TEXT_MODELS) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`;
+  const isRetryableError = (status: number, msg: string) =>
+    status === 503 ||
+    status === 500 ||
+    status === 502 ||
+    status === 504 ||
+    status === 429 ||
+    /high demand|overloaded|unavailable|temporarily|try again/i.test(msg);
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemInstruction }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts,
-            },
-          ],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-            maxOutputTokens,
-          },
-        }),
-      });
-
-      if (!response.ok) {
-        let errMsg = `HTTP ${response.status}`;
-        try {
-          const errJson = await response.json();
-          errMsg = errJson?.error?.message || errMsg;
-        } catch {}
-        lastError = new Error(errMsg);
-
-        if (response.status === 400 && /api key|invalid key/i.test(errMsg)) {
-          throw lastError;
-        }
-        if (response.status === 403 && /api key|permission/i.test(errMsg)) {
-          throw lastError;
-        }
-
-        if (response.status === 429 || response.status === 503) {
-          await new Promise((r) => setTimeout(r, 450));
-        }
-        continue;
-      }
-
-      const data = await response.json();
-      const rawText =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-          .join('') || '';
-
-      if (!rawText.trim()) {
-        lastError = new Error(`Empty response from ${model}`);
-        continue;
-      }
-
-      return parseJsonResponseText(rawText);
-    } catch (err: any) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      if (/api key|invalid key/i.test(lastError.message)) {
-        throw lastError;
-      }
-      await new Promise((r) => setTimeout(r, 350));
+  const sendModelRequest = async (model: string, includeTemperature: boolean) => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+    const generationConfig: Record<string, any> = {
+      responseMimeType: 'application/json',
+      maxOutputTokens,
+    };
+    if (includeTemperature) {
+      generationConfig.temperature = 0.35;
     }
+
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemInstruction }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts,
+          },
+        ],
+        generationConfig,
+      }),
+    });
+  };
+
+  const maxPasses = 2;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    if (pass > 0) {
+      await new Promise((r) => setTimeout(r, 2200));
+    }
+
+    let retryableThisPass = 0;
+
+    for (const model of candidateModels) {
+      try {
+        const omitTemp = /^gemini-(helium|4-)/i.test(model);
+        let response = await sendModelRequest(model, !omitTemp);
+
+        // Retry once without temperature if a model rejects the sampling parameter
+        if (!response.ok && response.status === 400 && !omitTemp) {
+          const checkJson = await response.clone().json().catch(() => ({}));
+          const checkMsg = String(checkJson?.error?.message || '');
+          if (/temperature/i.test(checkMsg)) {
+            response = await sendModelRequest(model, false);
+          }
+        }
+
+        if (!response.ok) {
+          let errMsg = `HTTP ${response.status}`;
+          try {
+            const errJson = await response.json();
+            errMsg = errJson?.error?.message || errMsg;
+          } catch {}
+          lastError = new Error(errMsg);
+
+          if (response.status === 400 && /api key|invalid key/i.test(errMsg)) {
+            throw lastError;
+          }
+          if (response.status === 403 && /api key|permission/i.test(errMsg)) {
+            throw lastError;
+          }
+
+          if (response.status === 404) {
+            continue;
+          }
+
+          if (response.status === 429) {
+            sawRateLimit = true;
+            retryableThisPass++;
+            await new Promise((r) => setTimeout(r, 900 + pass * 500));
+            continue;
+          }
+
+          if (isRetryableError(response.status, errMsg)) {
+            sawHighDemand = true;
+            retryableThisPass++;
+            await new Promise((r) => setTimeout(r, 800 + pass * 500));
+            continue;
+          }
+
+          continue;
+        }
+
+        const data = await response.json();
+        const rawText =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+            .join('') || '';
+
+        if (!rawText.trim()) {
+          lastError = new Error(`Empty response from ${model}`);
+          retryableThisPass++;
+          continue;
+        }
+
+        return parseJsonResponseText(rawText);
+      } catch (err: any) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (/api key|invalid key/i.test(lastError.message)) {
+          throw lastError;
+        }
+        sawNetworkError = true;
+        retryableThisPass++;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+
+    if (retryableThisPass === 0) break;
   }
 
-  throw lastError || new Error('Failed to generate content from Gemini API.');
+  if (sawHighDemand) {
+    throw new Error(
+      language === 'en'
+        ? 'Google Gemini servers are currently experiencing temporary high demand (503). All backup models are busy right now — please wait 1–2 minutes and try again.'
+        : 'خوادم Gemini تشهد ضغطاً مؤقتاً حالياً (خطأ 503) على جميع المحركات الاحتياطية في هذه اللحظة. هذا عطل مؤقت من خوادم جوجل وليس من التطبيق أو بياناتك — يرجى الانتظار دقيقة أو دقيقتين ثم الضغط مرة أخرى.'
+    );
+  }
+  if (sawRateLimit) {
+    throw new Error(
+      language === 'en'
+        ? 'API rate limit reached (429). Please wait a moment and try again, or check your Gemini API key quota.'
+        : 'تم الوصول للحد المؤقت لاستخدام مفتاح Gemini API (خطأ 429). انتظر قليلاً ثم أعد المحاولة أو تحقق من حصة المفتاح.'
+    );
+  }
+  if (sawNetworkError && !lastError?.message) {
+    throw new Error(
+      language === 'en'
+        ? 'Network connection issue while contacting Gemini. Please check your internet and retry.'
+        : 'حدث انقطاع مؤقت في الاتصال بخوادم Gemini. تأكد من الإنترنت وحاول مرة أخرى.'
+    );
+  }
+
+  throw lastError || new Error(
+    language === 'en'
+      ? 'Failed to generate content from Gemini API.'
+      : 'تعذر توليد المحتوى من Gemini API حالياً. يرجى المحاولة مرة أخرى.'
+  );
 }
 
 function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000, numChannels = 1): string {
@@ -539,7 +695,7 @@ RULES:
   const writeTimer = setTimeout(() => onStage?.('writing'), 6000);
   let parsed: any;
   try {
-    parsed = await callClientGeminiJson(apiKey, systemInstruction, parts, 16384);
+    parsed = await callClientGeminiJson(apiKey, systemInstruction, parts, 16384, language);
   } finally {
     clearTimeout(writeTimer);
   }
@@ -700,7 +856,7 @@ RULES:
   const designTimer = setTimeout(() => onStage?.('designing'), 6000);
   let parsed: any;
   try {
-    parsed = await callClientGeminiJson(apiKey, systemInstruction, parts, 12288);
+    parsed = await callClientGeminiJson(apiKey, systemInstruction, parts, 12288, language);
   } finally {
     clearTimeout(designTimer);
   }

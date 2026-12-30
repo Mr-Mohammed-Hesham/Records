@@ -228,6 +228,10 @@
         "language": { "type": "string" },
         "depth": { "type": "string" },
         "teacherName": { "type": "string" },
+        "comparisonTables": {
+          "type": "array",
+          "description": "Comparison tables; rows are stored in Firestore as [{ cells: string[] }] to avoid nested arrays"
+        },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }

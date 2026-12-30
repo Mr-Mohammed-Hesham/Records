@@ -95,12 +95,13 @@ export const ApiConfigModal: React.FC<ApiConfigModalProps> = ({
     setTestMessage("جاري اختبار الاتصال بمحركات Gemini الذكية...");
 
     const modelsToTest = [
-      "gemini-3.7-flash",
-      "gemini-3.1-flash-lite",
+      "gemini-helium",
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen",
       "gemini-3.5-flash",
-      "gemini-flash-lite-latest",
-      "gemini-3.8-flash",
+      "gemini-2.5-flash",
       "gemini-flash-latest",
+      "gemini-flash-lite-latest",
     ];
 
     let success = false;

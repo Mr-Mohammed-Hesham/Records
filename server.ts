@@ -1966,11 +1966,13 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
       // Advance visible stage smoothly during generation so the UI reflects real progress
       const writeTimer = setTimeout(() => onStage?.("writing"), 10000);
 
+      const summaryModels = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
       try {
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < summaryModels.length; attempt++) {
+          const model = summaryModels[attempt];
           try {
             interaction = await ai.interactions.create({
-              model: "gemini-helium",
+              model,
               system_instruction: systemInstruction,
               input: inputBlocks,
               store: false,
@@ -1983,8 +1985,8 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
             break;
           } catch (err: any) {
             lastErr = err;
-            if (isTransientModelError(err) && attempt < 2) {
-              await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+            if (isTransientModelError(err) && attempt < summaryModels.length - 1) {
+              await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
               continue;
             }
             break;
@@ -1997,19 +1999,26 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
       if (!interaction?.output_text) {
         console.error("Lesson summary generation failed:", lastErr);
         const msg = lastErr?.message || "Failed to generate summary from uploaded lesson.";
+        const isHighDemand =
+          lastErr?.status === 503 || /503|high demand|overloaded|unavailable/i.test(String(msg));
         const status =
           lastErr?.status === 429 || String(msg).includes("429")
             ? 429
             : lastErr?.status === 403 || String(msg).includes("API_KEY")
             ? 403
+            : isHighDemand
+            ? 503
             : 500;
         return {
           ok: false,
           status,
-          error:
-            language === "en"
-              ? `Could not summarize the lesson: ${msg}`
-              : `تعذر تلخيص الدرس عبر الذكاء الاصطناعي: ${msg}`,
+          error: isHighDemand
+            ? language === "en"
+              ? "Google Gemini servers are temporarily experiencing high demand (503). Please wait 1–2 minutes and try again."
+              : "خوادم Gemini تشهد ضغطاً مؤقتاً حالياً (503). يرجى الانتظار دقيقة أو دقيقتين ثم إعادة المحاولة."
+            : language === "en"
+            ? `Could not summarize the lesson: ${msg}`
+            : `تعذر تلخيص الدرس عبر الذكاء الاصطناعي: ${msg}`,
         };
       }
 
@@ -2594,11 +2603,13 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
   let interaction: any = null;
   let lastErr: any = null;
 
+  const videoModels = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < videoModels.length; attempt++) {
+      const model = videoModels[attempt];
       try {
         interaction = await ai.interactions.create({
-          model: "gemini-helium",
+          model,
           system_instruction: systemInstruction,
           input: inputBlocks,
           store: false,
@@ -2611,8 +2622,8 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
         break;
       } catch (err: any) {
         lastErr = err;
-        if (isTransientModelError(err) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+        if (isTransientModelError(err) && attempt < videoModels.length - 1) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
           continue;
         }
         break;
@@ -2625,19 +2636,26 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
   if (!interaction?.output_text) {
     console.error("Lesson video script generation failed:", lastErr);
     const msg = lastErr?.message || "Failed to generate video storyboard.";
+    const isHighDemand =
+      lastErr?.status === 503 || /503|high demand|overloaded|unavailable/i.test(String(msg));
     const status =
       lastErr?.status === 429 || String(msg).includes("429")
         ? 429
         : lastErr?.status === 403 || String(msg).includes("API_KEY")
         ? 403
+        : isHighDemand
+        ? 503
         : 500;
     return {
       ok: false,
       status,
-      error:
-        language === "en"
-          ? `Could not build the motion video scenes: ${msg}`
-          : `تعذر تجهيز مشاهد فيديو الشرح عبر الذكاء الاصطناعي: ${msg}`,
+      error: isHighDemand
+        ? language === "en"
+          ? "Google Gemini servers are temporarily experiencing high demand (503). Please wait 1–2 minutes and try again."
+          : "خوادم Gemini تشهد ضغطاً مؤقتاً حالياً (503). يرجى الانتظار دقيقة أو دقيقتين ثم إعادة المحاولة."
+        : language === "en"
+        ? `Could not build the motion video scenes: ${msg}`
+        : `تعذر تجهيز مشاهد فيديو الشرح عبر الذكاء الاصطناعي: ${msg}`,
     };
   }
 

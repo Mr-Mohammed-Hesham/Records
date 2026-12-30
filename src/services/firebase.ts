@@ -505,7 +505,13 @@ export function sanitizeForFirestore<T>(obj: T): T {
   if (Array.isArray(obj)) {
     return obj
       .filter((item) => item !== undefined)
-      .map((item) => sanitizeForFirestore(item)) as unknown as T;
+      .map((item) => {
+        if (Array.isArray(item)) {
+          // Firestore strictly rejects nested arrays (array inside array)
+          return { cells: sanitizeForFirestore(item) };
+        }
+        return sanitizeForFirestore(item);
+      }) as unknown as T;
   }
   if (typeof obj === 'object') {
     const cleaned: Record<string, any> = {};
@@ -1990,6 +1996,66 @@ export async function deleteTeacherNote(noteId: string): Promise<void> {
    LESSON SUMMARIES PDF (قسم ملخصات الدروس PDF)
    ========================================================= */
 
+function encodeLessonSummaryForFirestore(
+  payload: Omit<LessonSummaryData, 'id'>
+): Record<string, any> {
+  const encodedTables = Array.isArray(payload.comparisonTables)
+    ? payload.comparisonTables.map((table) => ({
+        title: String(table?.title ?? ''),
+        ...(table?.description !== undefined ? { description: String(table.description) } : {}),
+        headers: Array.isArray(table?.headers)
+          ? table.headers.map((h) => String(h ?? ''))
+          : [],
+        rows: Array.isArray(table?.rows)
+          ? table.rows.map((row: any) => {
+              if (Array.isArray(row)) {
+                return { cells: row.map((cell) => String(cell ?? '')) };
+              }
+              if (row && Array.isArray(row.cells)) {
+                return { cells: row.cells.map((cell: any) => String(cell ?? '')) };
+              }
+              return { cells: [String(row ?? '')] };
+            })
+          : [],
+      }))
+    : [];
+
+  return sanitizeForFirestore({
+    ...payload,
+    comparisonTables: encodedTables,
+  });
+}
+
+function decodeLessonSummaryFromFirestore(raw: any): LessonSummaryData {
+  const tables = Array.isArray(raw?.comparisonTables)
+    ? raw.comparisonTables.map((table: any) => ({
+        ...table,
+        headers: Array.isArray(table?.headers)
+          ? table.headers.map((h: any) => String(h ?? ''))
+          : [],
+        rows: Array.isArray(table?.rows)
+          ? table.rows.map((row: any) => {
+              if (Array.isArray(row)) {
+                return row.map((cell: any) => String(cell ?? ''));
+              }
+              if (row && Array.isArray(row.cells)) {
+                return row.cells.map((cell: any) => String(cell ?? ''));
+              }
+              if (row && typeof row === 'object') {
+                return Object.values(row).map((cell: any) => String(cell ?? ''));
+              }
+              return [String(row ?? '')];
+            })
+          : [],
+      }))
+    : [];
+
+  return {
+    ...raw,
+    comparisonTables: tables,
+  } as LessonSummaryData;
+}
+
 export async function saveLessonSummary(
   summary: LessonSummaryData
 ): Promise<LessonSummaryData> {
@@ -1999,12 +2065,12 @@ export async function saveLessonSummary(
       : doc(collection(db, 'lessonSummaries')).id;
   const now = new Date().toISOString();
 
-  const fullSummary: LessonSummaryData = {
+  const fullSummary: LessonSummaryData = decodeLessonSummaryFromFirestore({
     ...summary,
     id: docId,
     createdAt: summary.createdAt || now,
     updatedAt: now,
-  };
+  });
 
   const current = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
   const updated = [fullSummary, ...current.filter((s) => s.id !== docId)];
@@ -2022,7 +2088,7 @@ export async function saveLessonSummary(
 
   try {
     const { id: _ignoreId, ...payload } = fullSummary;
-    await setDoc(doc(db, 'lessonSummaries', docId), sanitizeForFirestore(payload));
+    await setDoc(doc(db, 'lessonSummaries', docId), encodeLessonSummaryForFirestore(payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `lessonSummaries/${docId}`);
   }
@@ -2288,10 +2354,12 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
 
     let lessonSummaries = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
     if (lessonSummariesSnap.status === 'fulfilled') {
-      const items = lessonSummariesSnap.value.docs.map((item) => ({
-        id: item.id,
-        ...item.data(),
-      })) as LessonSummaryData[];
+      const items = lessonSummariesSnap.value.docs.map((item) =>
+        decodeLessonSummaryFromFirestore({
+          id: item.id,
+          ...item.data(),
+        })
+      );
       if (items.length > 0 || lessonSummaries.length === 0) {
         lessonSummaries = items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setCachedData(CACHE_KEYS.LESSON_SUMMARIES, lessonSummaries);
@@ -2695,10 +2763,12 @@ export function subscribeToRealtimeData(
       const unsubLessonSummaries = onSnapshot(
         collection(db, 'lessonSummaries'),
         (snapshot) => {
-          const firestoreSummaries = snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          })) as LessonSummaryData[];
+          const firestoreSummaries = snapshot.docs.map((item) =>
+            decodeLessonSummaryFromFirestore({
+              id: item.id,
+              ...item.data(),
+            })
+          );
           const localCached = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
           if (firestoreSummaries.length > 0 || localCached.length === 0) {
             const sorted = firestoreSummaries.sort((a, b) =>
