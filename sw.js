@@ -1,5 +1,5 @@
 // Progressive Web App Service Worker
-const CACHE_NAME = 'mr-mohamed-hesham-pwa-v1';
+const CACHE_NAME = 'mr-mohamed-hesham-pwa-v3';
 
 const PRECACHE_ASSETS = [
   './',
@@ -8,6 +8,8 @@ const PRECACHE_ASSETS = [
   './favicon.ico',
   './apple-touch-icon.png',
   './teacher-logo.jpg',
+  './the-way-institute-logo.svg',
+  './default-summary-cover.jpeg',
   './web-app-manifest-192x192.png',
   './web-app-manifest-512x512.png',
   './site.webmanifest'
