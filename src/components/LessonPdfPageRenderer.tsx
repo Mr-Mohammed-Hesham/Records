@@ -7,6 +7,28 @@ import {
   type LessonPdfPage,
 } from '../utils/lessonPdf';
 
+export const DESIGNED_COVER_SENTINEL = 'none';
+
+export function getDefaultSummaryCoverUrl(): string {
+  const base = (import.meta.env.BASE_URL || '/').toString();
+  const prefix = base.endsWith('/') ? base : `${base}/`;
+  return `${prefix}assets/aistudio/Cover_677be863.jpeg`;
+}
+
+export function resolveSummaryCoverInfo(coverImageDataUrl?: string): {
+  url: string;
+  isDefault: boolean;
+  isDesigned: boolean;
+} {
+  if (coverImageDataUrl === DESIGNED_COVER_SENTINEL) {
+    return { url: '', isDefault: false, isDesigned: true };
+  }
+  if (coverImageDataUrl && coverImageDataUrl.trim()) {
+    return { url: coverImageDataUrl, isDefault: false, isDesigned: false };
+  }
+  return { url: getDefaultSummaryCoverUrl(), isDefault: true, isDesigned: false };
+}
+
 interface LessonPdfPageRendererProps {
   data: LessonSummaryData;
   page: LessonPdfPage;
@@ -152,10 +174,110 @@ export const LessonPdfPageRenderer: React.FC<LessonPdfPageRendererProps> = ({
      COVER PAGE (Page 1)
      --------------------------------------------------------- */
   if (page.kind === 'cover') {
-    const coverImg = data.coverImageDataUrl || '';
-    const coverMode: LessonCoverImageMode = data.coverImageMode || 'full';
+    const coverInfo = resolveSummaryCoverInfo(data.coverImageDataUrl);
+    const coverImg = coverInfo.url;
+    const isDefaultCover = coverInfo.isDefault;
+    const coverMode: LessonCoverImageMode =
+      data.coverImageMode || (isDefaultCover ? 'background' : 'full');
 
-    // Mode 1: Full-page cover image (designed externally in Canva/Photoshop/etc.)
+    // Mode 0: Default ornate printable cover (Cover_677be863.jpeg)
+    if (isDefaultCover && coverImg) {
+      const showTitleInsideFrame = coverMode !== 'full';
+      const metaLine = [data.subject, data.grade, data.term].filter(Boolean).join(' • ');
+      return (
+        <div
+          lang={isEn ? 'en' : 'ar'}
+          dir={dir}
+          style={{
+            ...pageShellStyle,
+            backgroundColor: '#ffffff',
+            backgroundImage: 'none',
+            padding: 0,
+          }}
+        >
+          <img
+            src={coverImg}
+            alt={data.title || 'Cover'}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain',
+              objectPosition: 'center',
+              display: 'block',
+            }}
+          />
+          {showTitleInsideFrame && (data.title || metaLine) && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '44.5%',
+                left: '28%',
+                width: '44%',
+                height: '21%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                padding: '10px 14px',
+                boxSizing: 'border-box',
+                backgroundColor: 'rgba(255, 255, 255, 0.88)',
+                borderRadius: '6px',
+                gap: '6px',
+                direction: dir,
+              }}
+            >
+              {metaLine && (
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#334155',
+                    lineHeight: 1.35,
+                    maxWidth: '100%',
+                  }}
+                >
+                  {metaLine}
+                </div>
+              )}
+              {data.title && (
+                <div
+                  style={{
+                    fontSize: data.title.length > 48 ? '19px' : data.title.length > 28 ? '23px' : '27px',
+                    fontWeight: 900,
+                    color: '#0f172a',
+                    lineHeight: 1.35,
+                    wordBreak: 'break-word',
+                    maxWidth: '100%',
+                  }}
+                >
+                  {data.title}
+                </div>
+              )}
+              {data.subtitle && data.title.length <= 55 && (
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    color: '#475569',
+                    lineHeight: 1.4,
+                    maxWidth: '100%',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {data.subtitle}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Mode 1: Full-page custom cover image (designed externally in Canva/Photoshop/etc.)
     if (coverImg && coverMode === 'full') {
       return (
         <div
