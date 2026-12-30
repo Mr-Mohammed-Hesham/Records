@@ -3877,11 +3877,13 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
   let interaction = null;
   let lastErr = null;
   const writeTimer = setTimeout(() => onStage?.("writing"), 1e4);
+  const summaryModels = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < summaryModels.length; attempt++) {
+      const model = summaryModels[attempt];
       try {
         interaction = await ai.interactions.create({
-          model: "gemini-helium",
+          model,
           system_instruction: systemInstruction,
           input: inputBlocks,
           store: false,
@@ -3894,8 +3896,8 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
         break;
       } catch (err) {
         lastErr = err;
-        if (isTransientModelError(err) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+        if (isTransientModelError(err) && attempt < summaryModels.length - 1) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
           continue;
         }
         break;
@@ -3907,11 +3909,12 @@ Make every explanation thorough, well-structured, accurate, and genuinely valuab
   if (!interaction?.output_text) {
     console.error("Lesson summary generation failed:", lastErr);
     const msg = lastErr?.message || "Failed to generate summary from uploaded lesson.";
-    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : 500;
+    const isHighDemand = lastErr?.status === 503 || /503|high demand|overloaded|unavailable/i.test(String(msg));
+    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : isHighDemand ? 503 : 500;
     return {
       ok: false,
       status,
-      error: language === "en" ? `Could not summarize the lesson: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u0644\u062E\u064A\u0635 \u0627\u0644\u062F\u0631\u0633 \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
+      error: isHighDemand ? language === "en" ? "Google Gemini servers are temporarily experiencing high demand (503). Please wait 1\u20132 minutes and try again." : "\u062E\u0648\u0627\u062F\u0645 Gemini \u062A\u0634\u0647\u062F \u0636\u063A\u0637\u0627\u064B \u0645\u0624\u0642\u062A\u0627\u064B \u062D\u0627\u0644\u064A\u0627\u064B (503). \u064A\u0631\u062C\u0649 \u0627\u0644\u0627\u0646\u062A\u0638\u0627\u0631 \u062F\u0642\u064A\u0642\u0629 \u0623\u0648 \u062F\u0642\u064A\u0642\u062A\u064A\u0646 \u062B\u0645 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629." : language === "en" ? `Could not summarize the lesson: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u0644\u062E\u064A\u0635 \u0627\u0644\u062F\u0631\u0633 \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
     };
   }
   onStage?.("finalizing");
@@ -4370,11 +4373,13 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
   const designTimer = setTimeout(() => onStage?.("designing"), 9e3);
   let interaction = null;
   let lastErr = null;
+  const videoModels = ["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"];
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < videoModels.length; attempt++) {
+      const model = videoModels[attempt];
       try {
         interaction = await ai.interactions.create({
-          model: "gemini-helium",
+          model,
           system_instruction: systemInstruction,
           input: inputBlocks,
           store: false,
@@ -4387,8 +4392,8 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
         break;
       } catch (err) {
         lastErr = err;
-        if (isTransientModelError(err) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.pow(2, attempt)));
+        if (isTransientModelError(err) && attempt < videoModels.length - 1) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
           continue;
         }
         break;
@@ -4400,11 +4405,12 @@ CRITICAL MOTION-VIDEO DESIGN RULES:
   if (!interaction?.output_text) {
     console.error("Lesson video script generation failed:", lastErr);
     const msg = lastErr?.message || "Failed to generate video storyboard.";
-    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : 500;
+    const isHighDemand = lastErr?.status === 503 || /503|high demand|overloaded|unavailable/i.test(String(msg));
+    const status = lastErr?.status === 429 || String(msg).includes("429") ? 429 : lastErr?.status === 403 || String(msg).includes("API_KEY") ? 403 : isHighDemand ? 503 : 500;
     return {
       ok: false,
       status,
-      error: language === "en" ? `Could not build the motion video scenes: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u062C\u0647\u064A\u0632 \u0645\u0634\u0627\u0647\u062F \u0641\u064A\u062F\u064A\u0648 \u0627\u0644\u0634\u0631\u062D \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
+      error: isHighDemand ? language === "en" ? "Google Gemini servers are temporarily experiencing high demand (503). Please wait 1\u20132 minutes and try again." : "\u062E\u0648\u0627\u062F\u0645 Gemini \u062A\u0634\u0647\u062F \u0636\u063A\u0637\u0627\u064B \u0645\u0624\u0642\u062A\u0627\u064B \u062D\u0627\u0644\u064A\u0627\u064B (503). \u064A\u0631\u062C\u0649 \u0627\u0644\u0627\u0646\u062A\u0638\u0627\u0631 \u062F\u0642\u064A\u0642\u0629 \u0623\u0648 \u062F\u0642\u064A\u0642\u062A\u064A\u0646 \u062B\u0645 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629." : language === "en" ? `Could not build the motion video scenes: ${msg}` : `\u062A\u0639\u0630\u0631 \u062A\u062C\u0647\u064A\u0632 \u0645\u0634\u0627\u0647\u062F \u0641\u064A\u062F\u064A\u0648 \u0627\u0644\u0634\u0631\u062D \u0639\u0628\u0631 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A: ${msg}`
     };
   }
   onStage?.("finalizing");
