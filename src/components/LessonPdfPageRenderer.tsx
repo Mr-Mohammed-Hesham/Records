@@ -6,13 +6,12 @@ import {
   LESSON_PDF_THEMES,
   type LessonPdfPage,
 } from '../utils/lessonPdf';
+import defaultSummaryCoverAsset from '../assets/default-summary-cover.jpeg';
 
 export const DESIGNED_COVER_SENTINEL = 'none';
 
 export function getDefaultSummaryCoverUrl(): string {
-  const base = (import.meta.env.BASE_URL || '/').toString();
-  const prefix = base.endsWith('/') ? base : `${base}/`;
-  return `${prefix}default-summary-cover.jpeg`;
+  return defaultSummaryCoverAsset;
 }
 
 export function resolveSummaryCoverInfo(coverImageDataUrl?: string): {
@@ -23,8 +22,14 @@ export function resolveSummaryCoverInfo(coverImageDataUrl?: string): {
   if (coverImageDataUrl === DESIGNED_COVER_SENTINEL) {
     return { url: '', isDefault: false, isDesigned: true };
   }
-  if (coverImageDataUrl && coverImageDataUrl.trim()) {
-    return { url: coverImageDataUrl, isDefault: false, isDesigned: false };
+  const trimmed = (coverImageDataUrl || '').trim();
+  if (
+    trimmed &&
+    !trimmed.includes('Cover_677be863') &&
+    !trimmed.endsWith('/default-summary-cover.jpeg') &&
+    trimmed !== 'default-summary-cover.jpeg'
+  ) {
+    return { url: trimmed, isDefault: false, isDesigned: false };
   }
   return { url: getDefaultSummaryCoverUrl(), isDefault: true, isDesigned: false };
 }
@@ -198,6 +203,8 @@ export const LessonPdfPageRenderer: React.FC<LessonPdfPageRendererProps> = ({
           <img
             src={coverImg}
             alt={data.title || 'Cover'}
+            loading="eager"
+            decoding="sync"
             style={{
               width: '100%',
               height: '100%',

@@ -1,5 +1,5 @@
 // Progressive Web App Service Worker
-const CACHE_NAME = 'mr-mohamed-hesham-pwa-v2';
+const CACHE_NAME = 'mr-mohamed-hesham-pwa-v3';
 
 const PRECACHE_ASSETS = [
   './',

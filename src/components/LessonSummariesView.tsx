@@ -1193,7 +1193,7 @@ export const LessonSummariesView: React.FC<LessonSummariesViewProps> = ({
     setLessonTitle('');
     setExtraInstructions('');
     setCoverImageDataUrl('');
-    setCoverImageMode('full');
+    setCoverImageMode('background');
     setErrorMessage(null);
     setCurrentPageIdx(0);
     setActiveTab('create');
