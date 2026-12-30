@@ -25,6 +25,7 @@ import {
   Kanban,
   BookOpen,
   Video,
+  Radio,
 } from 'lucide-react';
 
 import {
@@ -139,6 +140,7 @@ import { QuickSearchModal } from './components/QuickSearchModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ExcelExportModal } from './components/ExcelExportModal';
 import { SmartAlertsDrawerModal } from './components/SmartAlertsCenter';
+import { QuranRadioPlayer, openQuranRadioModal } from './components/QuranRadioPlayer';
 import { StructureReminderModal } from './components/StructureReminderModal';
 import {
   computeStructureExamAlerts,
@@ -2834,6 +2836,18 @@ export default function App() {
                 </span>
               )}
             </button>
+
+            <button
+              id="btn-quran-radio-topbar"
+              type="button"
+              onClick={() => openQuranRadioModal()}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35"
+              title={tr('إذاعة القرآن الكريم مباشر', 'Live Quran Radio')}
+              aria-label={tr('إذاعة القرآن الكريم', 'Quran Radio')}
+            >
+              <Radio className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>{tr('إذاعة القرآن', 'Quran Radio')}</span>
+            </button>
           </div>
 
           <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 font-bold">
@@ -4080,6 +4094,9 @@ export default function App() {
       </nav>
         </>
       )}
+
+      {/* Persistent Live Quran Radio Player (survives switching between Records, Exams, Summaries & Video Studio) */}
+      <QuranRadioPlayer />
     </div>
   );
 }
