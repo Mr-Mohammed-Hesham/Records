@@ -1,9 +1,7 @@
-// Progressive Web App Service Worker
-const CACHE_NAME = 'mr-mohamed-hesham-pwa-v3';
+// Progressive Web App Service Worker (Network-first HTML so updates appear immediately)
+const CACHE_NAME = 'mr-mohamed-hesham-pwa-v4';
 
 const PRECACHE_ASSETS = [
-  './',
-  './index.html',
   './favicon.png',
   './favicon.ico',
   './apple-touch-icon.png',
@@ -32,6 +30,7 @@ self.addEventListener('activate', (event) => {
           if (name !== CACHE_NAME) {
             return caches.delete(name);
           }
+          return undefined;
         })
       );
     }).then(() => self.clients.claim())
@@ -39,14 +38,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Pass non-GET requests directly to network
   if (event.request.method !== 'GET') {
     return;
   }
 
   const url = new URL(event.request.url);
 
-  // Do not intercept external requests, Firebase Firestore, Google Auth, etc.
+  // Never intercept external requests, API routes, Firebase, or Google Auth
   if (
     url.origin !== self.location.origin ||
     url.pathname.includes('/api/') ||
@@ -57,14 +55,42 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate or Network-first strategy
+  const isHtmlNavigation =
+    event.request.mode === 'navigate' ||
+    event.request.destination === 'document' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('/');
+
+  // HTML / navigation: always fetch fresh from network (no-store) so new deploys show immediately
+  if (isHtmlNavigation) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' })
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, copy).catch(() => {});
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => {
+          return caches.match(event.request).then((cached) => {
+            return cached || caches.match('./index.html') || caches.match('/');
+          });
+        })
+    );
+    return;
+  }
+
+  // Static hashed assets & media: network-first with cache fallback
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
+            cache.put(event.request, responseToCache).catch(() => {});
           });
         }
         return networkResponse;
@@ -73,9 +99,6 @@ self.addEventListener('fetch', (event) => {
         return caches.match(event.request).then((cachedResponse) => {
           if (cachedResponse) {
             return cachedResponse;
-          }
-          if (event.request.mode === 'navigate') {
-            return caches.match('./index.html') || caches.match('/');
           }
           return new Response('Network error occurred', { status: 408, headers: { 'Content-Type': 'text/plain' } });
         });
