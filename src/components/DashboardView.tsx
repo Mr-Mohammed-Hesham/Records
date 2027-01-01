@@ -249,7 +249,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="relative w-14 h-14 sm:w-18 sm:h-18 rounded-2xl p-0.5 bg-gradient-to-br from-amber-400 to-orange-500 overflow-hidden shadow-md shadow-amber-500/20">
                 <img 
                   src={safeSettings.customLogoUrl || `${import.meta.env.BASE_URL}teacher-logo.jpg`}
-                  alt="Mr. Mohammed Hesham"
+                  alt={safeSettings.teacherName || 'Records'}
                   className="w-full h-full object-cover rounded-[14px]"
                   referrerPolicy="no-referrer"
                 />
@@ -259,15 +259,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1 flex-wrap text-xs text-slate-600 dark:text-slate-300">
                 <span className="font-extrabold text-amber-700 dark:text-amber-300">
-                  {tr('منصة السجلات الأكاديمية', 'Academic Records Platform')}
+                  {tr('Records — منصة السجلات الأكاديمية', 'Records — Academic Platform')}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-medium">
-                  {tr('مرحباً بك،', 'Welcome,')} <strong className="text-slate-900 dark:text-white">Mr. Mohammed Hesham</strong>
+                  {tr('مرحباً بك،', 'Welcome,')} <strong className="text-slate-900 dark:text-white">{safeSettings.teacherName || tr('مدرس', 'Teacher')}</strong>
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white truncate">
-                Mr. Mohammed Hesham Records
+                {safeSettings.teacherName ? `${safeSettings.teacherName} — Records` : 'Records'}
               </h1>
             </div>
           </div>
@@ -297,7 +297,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 id="dash-open-exam-generator-btn"
                 onClick={onOpenExamGenerator}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-slate-900 to-slate-800 dark:from-amber-500/20 dark:to-orange-500/20 hover:from-slate-800 hover:to-slate-700 text-amber-400 dark:text-amber-300 border border-amber-500/40 rounded-xl text-xs sm:text-sm font-black shadow-sm transition cursor-pointer whitespace-nowrap"
-                title={tr('فتح منصة صناعة وتوليد الامتحانات الذكية (Hesham-Exam)', 'Open Smart Exam Builder (Hesham-Exam)')}
+                title={tr('فتح منصة صناعة وتوليد الامتحانات الذكية', 'Open Smart Exam Builder')}
               >
                 <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>{tr('توليد امتحان ذكي', 'AI Exam Builder')}</span>

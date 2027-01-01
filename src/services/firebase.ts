@@ -44,9 +44,36 @@ import {
   TeacherNote,
   LessonSummaryData,
   LessonVideoProject,
+  PlatformRole,
 } from '../types';
 
 import { DEFAULT_GRADING_SCALE } from '../utils/grading';
+import {
+  SUPER_ADMIN_EMAIL,
+  normalizeEmail,
+  isSuperAdminEmail,
+  getActiveWorkspaceEmail,
+  getWorkspaceState,
+  isActiveWorkspaceReadOnly,
+  assertWorkspaceWritable,
+  resetActiveWorkspace,
+  wsCacheKey,
+} from './workspaceContext';
+
+export {
+  SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_EMAILS,
+  normalizeEmail,
+  isSuperAdminEmail,
+  getActiveWorkspaceEmail,
+  getWorkspaceState,
+  isActiveWorkspaceReadOnly,
+  assertWorkspaceWritable,
+  setActiveWorkspace,
+  resetActiveWorkspace,
+  subscribeWorkspaceContext,
+  wsCacheKey,
+} from './workspaceContext';
 
 /* =========================================================
    FIREBASE CONFIG (Project: records-2eedd)
@@ -66,21 +93,48 @@ export const firebaseConfig = {
 };
 
 /* =========================================================
-   ADMIN ACCESS
+   ACCESS CONTROL (Super Admin + Allowlisted Teachers/Admins)
    ========================================================= */
 
 export const ALLOWED_ADMIN_EMAILS = [
-  'mohammedhesham872@gmail.com',
   'mr.mohamed.hesham93@gmail.com',
-  'mohammedhesham872@gmai.com',
+  'mohammedhesham872@gmail.com',
 ];
 
+/**
+ * Dynamic email check:
+ * - Always allows immutable Super Admins.
+ * - For all other emails, returns true ONLY if verified against Firestore `allowedUsers`.
+ */
 export function isAllowedEmail(email?: string | null): boolean {
   if (!email) return false;
-  const normalized = email.trim().toLowerCase();
-  return ALLOWED_ADMIN_EMAILS.some(
-    (allowed) => allowed.toLowerCase() === normalized
-  );
+  const normalized = normalizeEmail(email);
+  if (isSuperAdminEmail(normalized)) return true;
+  const stored = getStoredTeacherSession();
+  return Boolean(stored && normalizeEmail(stored.email) === normalized && stored.isVerifiedTeacher);
+}
+
+/**
+ * Workspace-scoped Firestore collection & document references.
+ * - Super Admin root workspace uses existing root collections (zero migration risk).
+ * - Every other teacher/admin operates strictly inside `workspaces/{email}/{collection}`.
+ */
+export function wsCol(collectionName: string) {
+  const email = getActiveWorkspaceEmail();
+  if (isSuperAdminEmail(email)) {
+    return collection(db, collectionName);
+  }
+  const safeOwner = email || '__unassigned__';
+  return collection(db, 'workspaces', safeOwner, collectionName);
+}
+
+export function wsDoc(collectionName: string, docId: string) {
+  const email = getActiveWorkspaceEmail();
+  if (isSuperAdminEmail(email)) {
+    return doc(db, collectionName, docId);
+  }
+  const safeOwner = email || '__unassigned__';
+  return doc(db, 'workspaces', safeOwner, collectionName, docId);
 }
 
 /* =========================================================
@@ -229,15 +283,15 @@ export const DEFAULT_EXAM_TYPES: ExamType[] = [
    ========================================================= */
 
 export const DEFAULT_SETTINGS: TeacherSettings = {
-  teacherName: 'Mr. Mohamed Hesham',
-  appTitle: 'Mr. Mohamed Hesham Records',
-  defaultSubject: 'Mathematics',
+  teacherName: 'Records',
+  appTitle: 'Records',
+  defaultSubject: '',
 
   grades: UAE_GRADES,
 
   groups: [],
 
-  subjects: ['Mathematics'],
+  subjects: [],
 
   examTypes: DEFAULT_EXAM_TYPES,
 
@@ -248,60 +302,153 @@ export const DEFAULT_SETTINGS: TeacherSettings = {
   customLogoUrl: '',
 };
 
-/* =========================================================
-   AUTH
-   ========================================================= */
-
-/**
- * تسجيل الدخول مسموح فقط للحسابات المعتمدة.
- */
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(
-    auth,
-    googleProvider
-  );
-
-  const user = result.user;
-
-  const email =
-    user.email?.trim().toLowerCase();
-
-  if (!isAllowedEmail(email)) {
-    await signOut(auth);
-
-    throw new Error(
-      'هذا الحساب غير مصرح له بالدخول إلى النظام.'
-    );
+export function getWorkspaceDefaultSettings(): TeacherSettings {
+  const ws = getWorkspaceState();
+  if (isSuperAdminEmail(ws.ownerEmail)) {
+    return {
+      ...DEFAULT_SETTINGS,
+      teacherName: ws.ownerName || 'Mr. Mohamed Hesham',
+      appTitle: 'Records',
+      defaultSubject: ws.ownerSubject || 'Mathematics',
+      subjects: ws.ownerSubject ? [ws.ownerSubject] : ['Mathematics'],
+      customLogoUrl: ws.ownerPhotoURL || '',
+    };
   }
-
-  // Also authenticate the Hesham-Exam secondary Firebase instance seamlessly with the same Google credential
-  try {
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential) {
-      const { auth: examAuth } = await import('../hesham-exam/config/firebase');
-      const { signInWithCredential } = await import('firebase/auth');
-      await signInWithCredential(examAuth, credential);
-    }
-  } catch (err) {
-    console.info('Secondary exam Firebase credential sync notice:', err);
-  }
-
-  return user;
+  return {
+    ...DEFAULT_SETTINGS,
+    teacherName: ws.ownerName || ws.ownerEmail.split('@')[0] || '',
+    appTitle: 'Records',
+    defaultSubject: ws.ownerSubject || '',
+    subjects: ws.ownerSubject ? [ws.ownerSubject] : [],
+    customLogoUrl: ws.ownerPhotoURL || '',
+  };
 }
 
 /* =========================================================
-   LOCAL SESSION PERSISTENCE (FALLBACK & SEAMLESS RECOVERY)
+   AUTH & ALLOWLIST VERIFICATION
    ========================================================= */
-
-const TEACHER_SESSION_STORAGE_KEY = 'mmh_verified_teacher_session';
 
 export interface VerifiedTeacherUser {
   uid: string;
   email: string;
   displayName: string;
   photoURL?: string | null;
+  subject?: string;
+  role: PlatformRole;
   isVerifiedTeacher: boolean;
 }
+
+/**
+ * Checks a Gmail address against the Super Admin identity or Firestore `allowedUsers`.
+ * Returns the verified profile with role if active & authorized, or null otherwise.
+ */
+export async function verifyUserAccessFromFirestore(
+  user: Pick<User, 'uid' | 'email' | 'displayName' | 'photoURL'>
+): Promise<VerifiedTeacherUser | null> {
+  const cleanEmail = normalizeEmail(user?.email);
+  if (!cleanEmail) return null;
+
+  // Immutable Super Admins (never stored inside allowedUsers)
+  if (isSuperAdminEmail(cleanEmail)) {
+    const stored = getStoredTeacherSession();
+    const sameEmailStored = stored && normalizeEmail(stored.email) === cleanEmail ? stored : null;
+    let savedLocal: { displayName?: string; photoURL?: string; subject?: string } | null = null;
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(`records_sa_profile_${cleanEmail}`) : null;
+      if (raw) savedLocal = JSON.parse(raw);
+    } catch {
+      savedLocal = null;
+    }
+    const superProfile: VerifiedTeacherUser = {
+      uid: user.uid,
+      email: cleanEmail,
+      displayName: savedLocal?.displayName || sameEmailStored?.displayName || user.displayName || 'Mr. Mohamed Hesham',
+      photoURL: savedLocal?.photoURL !== undefined ? (savedLocal.photoURL || null) : (sameEmailStored?.photoURL || user.photoURL || null),
+      subject: savedLocal?.subject || sameEmailStored?.subject || 'Mathematics',
+      role: 'super_admin',
+      isVerifiedTeacher: true,
+    };
+    saveTeacherSession(superProfile);
+    return superProfile;
+  }
+
+  // Every other teacher/admin must exist and be active inside allowedUsers/{email}
+  try {
+    const userDocRef = doc(db, 'allowedUsers', cleanEmail);
+    const snap = await getDoc(userDocRef);
+    if (!snap.exists()) {
+      return null;
+    }
+    const data = snap.data() as any;
+    if (data?.active === false) {
+      return null;
+    }
+    const role: PlatformRole = data?.role === 'admin' ? 'admin' : 'teacher';
+    const profile: VerifiedTeacherUser = {
+      uid: user.uid,
+      email: cleanEmail,
+      displayName: String(data?.displayName || user.displayName || cleanEmail.split('@')[0]),
+      photoURL: data?.photoURL || user.photoURL || null,
+      subject: data?.subject ? String(data.subject) : '',
+      role,
+      isVerifiedTeacher: true,
+    };
+
+    // Record login metadata non-blockingly for teachers/admins (never for super admin)
+    const now = new Date().toISOString();
+    updateDoc(userDocRef, {
+      uid: user.uid,
+      lastLoginAt: now,
+      updatedAt: now,
+      ...(!data?.photoURL && user.photoURL ? { photoURL: user.photoURL } : {}),
+    }).catch(() => {});
+
+    saveTeacherSession(profile);
+    return profile;
+  } catch (err) {
+    console.warn('Allowlist verification error:', err);
+    return null;
+  }
+}
+
+/**
+ * تسجيل الدخول بحساب Google — مسموح فقط للسوبر أدمن والحسابات المضافة في قائمة التصاريح.
+ */
+export async function signInWithGoogle(): Promise<VerifiedTeacherUser> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const user = result.user;
+  const cleanEmail = normalizeEmail(user.email);
+
+  const verifiedProfile = await verifyUserAccessFromFirestore(user);
+  if (!verifiedProfile) {
+    clearTeacherSession();
+    resetActiveWorkspace();
+    await signOut(auth);
+    throw new Error(
+      `هذا الحساب (${cleanEmail || 'المحدد'}) غير مصرح له بالدخول إلى منصة Records. يرجى التواصل مع إدارة المنصة لتفعيل بريدك.`
+    );
+  }
+
+  // Log teacher/admin login (strictly skipped for Super Admin)
+  if (!isSuperAdminEmail(cleanEmail)) {
+    addDoc(collection(db, 'activityLogs'), {
+      actorEmail: cleanEmail,
+      actorName: verifiedProfile.displayName.slice(0, 120),
+      actorRole: verifiedProfile.role === 'admin' ? 'admin' : 'teacher',
+      action: 'login',
+      details: 'تسجيل الدخول إلى المنصة',
+      timestamp: new Date().toISOString(),
+    }).catch(() => {});
+  }
+
+  return verifiedProfile;
+}
+
+/* =========================================================
+   LOCAL SESSION PERSISTENCE
+   ========================================================= */
+
+const TEACHER_SESSION_STORAGE_KEY = 'mmh_verified_teacher_session';
 
 export function getStoredTeacherSession(): VerifiedTeacherUser | null {
   if (typeof window === 'undefined') return null;
@@ -309,8 +456,17 @@ export function getStoredTeacherSession(): VerifiedTeacherUser | null {
     const raw = localStorage.getItem(TEACHER_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (data && data.email && isAllowedEmail(data.email)) {
-      return data;
+    if (data && data.email && data.isVerifiedTeacher) {
+      const cleanEmail = normalizeEmail(data.email);
+      return {
+        ...data,
+        email: cleanEmail,
+        role: isSuperAdminEmail(cleanEmail)
+          ? 'super_admin'
+          : data.role === 'admin'
+          ? 'admin'
+          : 'teacher',
+      } as VerifiedTeacherUser;
     }
   } catch (err) {
     console.warn('Error reading stored teacher session:', err);
@@ -318,17 +474,30 @@ export function getStoredTeacherSession(): VerifiedTeacherUser | null {
   return null;
 }
 
-export function saveTeacherSession(user: { email?: string | null; displayName?: string | null; uid?: string; photoURL?: string | null }): VerifiedTeacherUser | null {
-  const cleanEmail = (user.email || '').trim().toLowerCase();
-  if (!cleanEmail || !isAllowedEmail(cleanEmail)) {
-    return null;
-  }
+export function saveTeacherSession(user: {
+  email?: string | null;
+  displayName?: string | null;
+  uid?: string;
+  photoURL?: string | null;
+  subject?: string;
+  role?: PlatformRole;
+}): VerifiedTeacherUser | null {
+  const cleanEmail = normalizeEmail(user.email);
+  if (!cleanEmail) return null;
+
+  const resolvedRole: PlatformRole = isSuperAdminEmail(cleanEmail)
+    ? 'super_admin'
+    : user.role === 'admin'
+    ? 'admin'
+    : 'teacher';
 
   const verifiedUser: VerifiedTeacherUser = {
-    uid: user.uid || 'teacher-admin-uid',
+    uid: user.uid || cleanEmail,
     email: cleanEmail,
-    displayName: user.displayName || 'Mr. Mohamed Hesham',
+    displayName: user.displayName || cleanEmail.split('@')[0],
     photoURL: user.photoURL || null,
+    subject: user.subject || '',
+    role: resolvedRole,
     isVerifiedTeacher: true,
   };
   if (typeof window !== 'undefined') {
@@ -345,88 +514,76 @@ export function clearTeacherSession(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(TEACHER_SESSION_STORAGE_KEY);
-    // Also remove any stale auth items
     sessionStorage.removeItem(TEACHER_SESSION_STORAGE_KEY);
   } catch {}
 }
 
 /**
- * تسجيل الخروج.
+ * تسجيل الخروج الكامل وتنظيف سياق المساحة النشطة.
  */
 export async function signOutTeacher(): Promise<void> {
   clearTeacherSession();
+  resetActiveWorkspace();
   try {
     await signOut(auth);
   } catch (err) {
     console.warn('Firebase signOut error:', err);
   }
   clearTeacherSession();
+  resetActiveWorkspace();
 }
 
 /**
- * مراقبة حالة تسجيل الدخول.
+ * مراقبة حالة تسجيل الدخول مع إعادة التحقق من الصلاحية في Firestore.
  */
 export function subscribeToAuth(
-  callback: (user: User | VerifiedTeacherUser | null) => void
+  callback: (user: VerifiedTeacherUser | null) => void
 ): () => void {
-  const stored = getStoredTeacherSession();
-  if (stored) {
-    callback(stored);
-  }
-
-  return onAuthStateChanged(
-    auth,
-    (user) => {
-      if (!user) {
-        const fallback = getStoredTeacherSession();
-        callback(fallback);
-        return;
-      }
-
-      const email =
-        user.email?.trim().toLowerCase();
-
-      if (!isAllowedEmail(email)) {
-        signOut(auth).catch(() => {});
-        const fallback = getStoredTeacherSession();
-        callback(fallback);
-        return;
-      }
-
-      saveTeacherSession(user);
-      callback(user);
+  return onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      clearTeacherSession();
+      resetActiveWorkspace();
+      callback(null);
+      return;
     }
-  );
+
+    const verified = await verifyUserAccessFromFirestore(user);
+    if (!verified) {
+      clearTeacherSession();
+      resetActiveWorkspace();
+      signOut(auth).catch(() => {});
+      callback(null);
+      return;
+    }
+
+    callback(verified);
+  });
 }
 
 /**
  * الحصول على المستخدم الحالي إذا كان مصرحًا له.
  */
 export function getCurrentUser(): User | VerifiedTeacherUser | null {
+  const stored = getStoredTeacherSession();
+  if (stored) return stored;
   const user = auth.currentUser;
-
-  if (user && isAllowedEmail(user.email)) {
+  if (user && isSuperAdminEmail(user.email)) {
     return user;
   }
-
-  return getStoredTeacherSession();
+  return null;
 }
 
 /**
  * التأكد من وجود مستخدم مصرح له.
  */
 export async function ensureAuthenticated(): Promise<User | VerifiedTeacherUser> {
-  const user = auth.currentUser;
-
-  if (user && isAllowedEmail(user.email)) {
-    return user;
-  }
-
   const stored = getStoredTeacherSession();
-  if (stored) {
-    return stored;
+  if (stored) return stored;
+  const user = auth.currentUser;
+  if (user) {
+    const verified = await verifyUserAccessFromFirestore(user);
+    if (verified) return verified;
   }
-
   throw new Error('يجب تسجيل الدخول أولاً.');
 }
 
@@ -478,7 +635,7 @@ function handleFirestoreError(
 
 export function getCachedData<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(wsCacheKey(key));
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -488,7 +645,7 @@ export function getCachedData<T>(key: string, fallback: T): T {
 
 export function setCachedData<T>(key: string, data: T): void {
   try {
-    localStorage.setItem(key, JSON.stringify(data));
+    localStorage.setItem(wsCacheKey(key), JSON.stringify(data));
   } catch (err) {
     console.warn('LocalStorage caching error:', err);
   }
@@ -531,7 +688,7 @@ export function notifySubscribers(): void {
   const currentStudents = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
   const currentExams = getCachedData<Exam[]>(CACHE_KEYS.EXAMS, []);
   const currentResults = getCachedData<ExamResult[]>(CACHE_KEYS.RESULTS, []);
-  const currentSettings = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  const currentSettings = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings());
   const currentStructures = getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []);
   const currentStructureProgress = getCachedData<StudentStructureProgress[]>(CACHE_KEYS.STRUCTURE_PROGRESS, []);
   const currentOvertimeEntries = getCachedData<OvertimeEntry[]>(CACHE_KEYS.OVERTIME_ENTRIES, []);
@@ -571,7 +728,7 @@ export function notifySubscribers(): void {
 
 export async function getStudents(): Promise<Student[]> {
   try {
-    const fetchPromise = getDocs(collection(db, 'students'));
+    const fetchPromise = getDocs(wsCol('students'));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 12000)
     );
@@ -597,7 +754,7 @@ export async function getStudent(
 ): Promise<Student | null> {
   try {
     const snapshot = await getDoc(
-      doc(db, 'students', studentId)
+      wsDoc('students', studentId)
     );
 
     if (snapshot.exists()) {
@@ -617,7 +774,8 @@ export async function getStudent(
 export async function addStudent(
   student: Omit<Student, 'id'>
 ): Promise<string> {
-  const docRef = doc(collection(db, 'students'));
+  assertWorkspaceWritable();
+  const docRef = doc(wsCol('students'));
   const id = docRef.id;
   const newStudent: Student = { id, ...student };
 
@@ -647,6 +805,7 @@ export async function updateStudent(
   studentId: string,
   data: Partial<Student>
 ): Promise<void> {
+  assertWorkspaceWritable();
   // تحديث فوري محلي
   const current = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
   setCachedData(
@@ -659,7 +818,7 @@ export async function updateStudent(
   try {
     const cleanData = sanitizeForFirestore(data);
     await updateDoc(
-      doc(db, 'students', studentId),
+      wsDoc('students', studentId),
       cleanData
     );
   } catch (err) {
@@ -670,6 +829,7 @@ export async function updateStudent(
 export async function deleteStudent(
   studentId: string
 ): Promise<void> {
+  assertWorkspaceWritable();
   // حذف فوري محلي
   const current = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
   setCachedData(
@@ -681,7 +841,7 @@ export async function deleteStudent(
   // حذف سحابي
   try {
     await deleteDoc(
-      doc(db, 'students', studentId)
+      wsDoc('students', studentId)
     );
   } catch (err) {
     console.error('Firestore deleteStudent error (deleted locally):', err);
@@ -734,7 +894,7 @@ export function subscribeToStudents(
   callback: (students: Student[]) => void
 ): () => void {
   return onSnapshot(
-    collection(db, 'students'),
+    wsCol('students'),
     (snapshot) => {
       const students = snapshot.docs.map(
         (item) => ({
@@ -754,7 +914,7 @@ export function subscribeToStudents(
 
 export async function getExams(): Promise<Exam[]> {
   try {
-    const fetchPromise = getDocs(collection(db, 'exams'));
+    const fetchPromise = getDocs(wsCol('exams'));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 12000)
     );
@@ -780,7 +940,7 @@ export async function getExam(
 ): Promise<Exam | null> {
   try {
     const snapshot = await getDoc(
-      doc(db, 'exams', examId)
+      wsDoc('exams', examId)
     );
 
     if (snapshot.exists()) {
@@ -800,7 +960,8 @@ export async function getExam(
 export async function addExam(
   exam: Omit<Exam, 'id'>
 ): Promise<string> {
-  const docRef = doc(collection(db, 'exams'));
+  assertWorkspaceWritable();
+  const docRef = doc(wsCol('exams'));
   const id = docRef.id;
   const newExam: Exam = { id, ...exam };
 
@@ -830,6 +991,7 @@ export async function updateExam(
   examId: string,
   data: Partial<Exam>
 ): Promise<void> {
+  assertWorkspaceWritable();
   // تحديث فوري محلي
   const current = getCachedData<Exam[]>(CACHE_KEYS.EXAMS, []);
   setCachedData(
@@ -842,7 +1004,7 @@ export async function updateExam(
   try {
     const cleanData = sanitizeForFirestore(data);
     await updateDoc(
-      doc(db, 'exams', examId),
+      wsDoc('exams', examId),
       cleanData
     );
   } catch (err) {
@@ -853,6 +1015,7 @@ export async function updateExam(
 export async function deleteExam(
   examId: string
 ): Promise<void> {
+  assertWorkspaceWritable();
   // حذف فوري محلي
   const current = getCachedData<Exam[]>(CACHE_KEYS.EXAMS, []);
   setCachedData(
@@ -864,7 +1027,7 @@ export async function deleteExam(
   // حذف سحابي
   try {
     await deleteDoc(
-      doc(db, 'exams', examId)
+      wsDoc('exams', examId)
     );
   } catch (err) {
     console.error('Firestore deleteExam warning (deleted locally):', err);
@@ -885,7 +1048,7 @@ export function subscribeToExams(
   }
 
   return onSnapshot(
-    collection(db, 'exams'),
+    wsCol('exams'),
     (snapshot) => {
       const exams = snapshot.docs.map(
         (item) => ({
@@ -909,7 +1072,7 @@ export function subscribeToExams(
 
 export async function getResults(): Promise<ExamResult[]> {
   try {
-    const fetchPromise = getDocs(collection(db, 'results'));
+    const fetchPromise = getDocs(wsCol('results'));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 12000)
     );
@@ -935,7 +1098,7 @@ export async function getResult(
 ): Promise<ExamResult | null> {
   try {
     const snapshot = await getDoc(
-      doc(db, 'results', resultId)
+      wsDoc('results', resultId)
     );
 
     if (snapshot.exists()) {
@@ -955,7 +1118,8 @@ export async function getResult(
 export async function addResult(
   result: Omit<ExamResult, 'id'>
 ): Promise<string> {
-  const docRef = doc(collection(db, 'results'));
+  assertWorkspaceWritable();
+  const docRef = doc(wsCol('results'));
   const id = docRef.id;
   const newResult: ExamResult = { id, ...result };
 
@@ -983,6 +1147,7 @@ export async function updateResult(
   resultId: string,
   data: Partial<ExamResult>
 ): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<ExamResult[]>(CACHE_KEYS.RESULTS, []);
   setCachedData(
     CACHE_KEYS.RESULTS,
@@ -993,7 +1158,7 @@ export async function updateResult(
   try {
     const cleanData = sanitizeForFirestore(data);
     await updateDoc(
-      doc(db, 'results', resultId),
+      wsDoc('results', resultId),
       cleanData
     );
   } catch (err) {
@@ -1011,6 +1176,7 @@ export async function updateSingleResult(
 export async function deleteResult(
   resultId: string
 ): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<ExamResult[]>(CACHE_KEYS.RESULTS, []);
   setCachedData(
     CACHE_KEYS.RESULTS,
@@ -1020,7 +1186,7 @@ export async function deleteResult(
 
   try {
     await deleteDoc(
-      doc(db, 'results', resultId)
+      wsDoc('results', resultId)
     );
   } catch (err) {
     console.error('Firestore deleteResult error (deleted locally):', err);
@@ -1034,12 +1200,13 @@ export async function deleteResult(
 export async function saveBatchResults(
   results: ExamResult[]
 ): Promise<ExamResult[]> {
+  assertWorkspaceWritable();
   // 1. إعطاء معرّف فريد لكل نتيجة جديدة لا تملك معرّفاً
   const preparedResults: ExamResult[] = results.map((result) => {
     if (result.id && result.id.trim() !== '') {
       return result;
     }
-    const newDocRef = doc(collection(db, 'results'));
+    const newDocRef = doc(wsCol('results'));
     return { ...result, id: newDocRef.id };
   });
 
@@ -1058,7 +1225,7 @@ export async function saveBatchResults(
     preparedResults.forEach((result) => {
       const { id, ...data } = result;
       const cleanData = sanitizeForFirestore(data);
-      const resultRef = doc(db, 'results', id);
+      const resultRef = wsDoc('results', id);
       batch.set(resultRef, cleanData, { merge: true });
     });
 
@@ -1078,7 +1245,7 @@ export async function getStudentResults(
   studentId: string
 ): Promise<ExamResult[]> {
   const resultsQuery = query(
-    collection(db, 'results'),
+    wsCol('results'),
     where('studentId', '==', studentId)
   );
 
@@ -1100,7 +1267,7 @@ export async function getExamResults(
   examId: string
 ): Promise<ExamResult[]> {
   const resultsQuery = query(
-    collection(db, 'results'),
+    wsCol('results'),
     where('examId', '==', examId)
   );
 
@@ -1122,7 +1289,7 @@ export function subscribeToResults(
   callback: (results: ExamResult[]) => void
 ): () => void {
   return onSnapshot(
-    collection(db, 'results'),
+    wsCol('results'),
     (snapshot) => {
       const results = snapshot.docs.map(
         (item) => ({
@@ -1150,7 +1317,7 @@ export function subscribeToStudentResults(
   callback: (results: ExamResult[]) => void
 ): () => void {
   const resultsQuery = query(
-    collection(db, 'results'),
+    wsCol('results'),
     where('studentId', '==', studentId)
   );
 
@@ -1181,13 +1348,10 @@ export function subscribeToStudentResults(
 const SETTINGS_ID = 'teacher';
 
 export async function getTeacherSettings(): Promise<TeacherSettings> {
-  const cached = getCachedData<TeacherSettings>(
-    CACHE_KEYS.SETTINGS,
-    DEFAULT_SETTINGS
-  );
+  const cached = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings());
 
   try {
-    const fetchPromise = getDoc(doc(db, 'settings', SETTINGS_ID));
+    const fetchPromise = getDoc(wsDoc('settings', SETTINGS_ID));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 10000)
     );
@@ -1195,7 +1359,7 @@ export async function getTeacherSettings(): Promise<TeacherSettings> {
 
     if (snapshot && snapshot.exists()) {
       const s = {
-        ...DEFAULT_SETTINGS,
+        ...getWorkspaceDefaultSettings(),
         ...snapshot.data(),
       } as TeacherSettings;
       setCachedData(CACHE_KEYS.SETTINGS, s);
@@ -1211,7 +1375,8 @@ export async function getTeacherSettings(): Promise<TeacherSettings> {
 export async function saveTeacherSettings(
   settings: Partial<TeacherSettings>
 ): Promise<void> {
-  const current = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  assertWorkspaceWritable();
+  const current = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings());
   const merged = { ...current, ...settings };
   setCachedData(CACHE_KEYS.SETTINGS, merged);
   notifySubscribers();
@@ -1219,7 +1384,7 @@ export async function saveTeacherSettings(
   try {
     const cleanData = sanitizeForFirestore(settings);
     await setDoc(
-      doc(db, 'settings', SETTINGS_ID),
+      wsDoc('settings', SETTINGS_ID),
       cleanData,
       {
         merge: true,
@@ -1237,19 +1402,19 @@ export async function saveTeacherSettings(
 export function subscribeToTeacherSettings(
   callback: (settings: TeacherSettings) => void
 ): () => void {
-  const cached = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  const cached = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings());
   callback(cached);
 
   return onSnapshot(
-    doc(db, 'settings', SETTINGS_ID),
+    wsDoc('settings', SETTINGS_ID),
     (snapshot) => {
       if (!snapshot.exists()) {
-        callback(DEFAULT_SETTINGS);
+        callback(getWorkspaceDefaultSettings());
         return;
       }
 
       const settings: TeacherSettings = {
-        ...DEFAULT_SETTINGS,
+        ...getWorkspaceDefaultSettings(),
         ...snapshot.data(),
       };
 
@@ -1268,7 +1433,7 @@ export function subscribeToTeacherSettings(
 
 export async function getStructures(): Promise<ExamStructure[]> {
   try {
-    const fetchPromise = getDocs(collection(db, 'structures'));
+    const fetchPromise = getDocs(wsCol('structures'));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 12000)
     );
@@ -1292,7 +1457,8 @@ export async function getStructures(): Promise<ExamStructure[]> {
 export async function addStructure(
   structure: Omit<ExamStructure, 'id'>
 ): Promise<string> {
-  const docRef = doc(collection(db, 'structures'));
+  assertWorkspaceWritable();
+  const docRef = doc(wsCol('structures'));
   const id = docRef.id;
   const newStructure: ExamStructure = { id, ...structure };
 
@@ -1314,6 +1480,7 @@ export async function updateStructure(
   structureId: string,
   data: Partial<ExamStructure>
 ): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []);
   setCachedData(
     CACHE_KEYS.STRUCTURES,
@@ -1323,13 +1490,14 @@ export async function updateStructure(
 
   try {
     const cleanData = sanitizeForFirestore(data);
-    await setDoc(doc(db, 'structures', structureId), cleanData, { merge: true });
+    await setDoc(wsDoc('structures', structureId), cleanData, { merge: true });
   } catch (err) {
     console.error('Firestore updateStructure error (updated locally):', err);
   }
 }
 
 export async function deleteStructure(structureId: string): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []);
   setCachedData(
     CACHE_KEYS.STRUCTURES,
@@ -1348,9 +1516,9 @@ export async function deleteStructure(structureId: string): Promise<void> {
   try {
     const batch = writeBatch(db);
     linkedProgress.forEach((p) => {
-      batch.delete(doc(db, 'structureProgress', p.id));
+      batch.delete(wsDoc('structureProgress', p.id));
     });
-    batch.delete(doc(db, 'structures', structureId));
+    batch.delete(wsDoc('structures', structureId));
     await batch.commit();
   } catch (err) {
     console.error('Firestore deleteStructure error (deleted locally):', err);
@@ -1359,7 +1527,7 @@ export async function deleteStructure(structureId: string): Promise<void> {
 
 export async function getStructureProgressList(): Promise<StudentStructureProgress[]> {
   try {
-    const fetchPromise = getDocs(collection(db, 'structureProgress'));
+    const fetchPromise = getDocs(wsCol('structureProgress'));
     const timeoutPromise = new Promise<null>((resolve) =>
       setTimeout(() => resolve(null), 12000)
     );
@@ -1383,6 +1551,7 @@ export async function getStructureProgressList(): Promise<StudentStructureProgre
 export async function saveStudentStructureProgress(
   progress: Omit<StudentStructureProgress, 'id'> & { id?: string }
 ): Promise<StudentStructureProgress> {
+  assertWorkspaceWritable();
   const isImp = Boolean(progress.isImprovement) || (progress.attemptNumber !== undefined && progress.attemptNumber > 1);
   const docId =
     progress.id && progress.id.trim() !== ''
@@ -1429,10 +1598,10 @@ export async function saveStudentStructureProgress(
   try {
     const { id: _ignoreId, ...payload } = fullRecord;
     const cleanData = sanitizeForFirestore(payload);
-    await setDoc(doc(db, 'structureProgress', docId), cleanData, { merge: true });
+    await setDoc(wsDoc('structureProgress', docId), cleanData, { merge: true });
     if (nextExcludedIds !== null) {
       await setDoc(
-        doc(db, 'structures', progress.structureId),
+        wsDoc('structures', progress.structureId),
         { excludedStudentIds: nextExcludedIds, updatedAt: now },
         { merge: true }
       );
@@ -1447,6 +1616,7 @@ export async function saveStudentStructureProgress(
 export async function saveBatchStudentStructureProgress(
   records: Array<Omit<StudentStructureProgress, 'id'> & { id?: string }>
 ): Promise<StudentStructureProgress[]> {
+  assertWorkspaceWritable();
   if (!records || records.length === 0) return [];
 
   const now = new Date().toISOString();
@@ -1514,13 +1684,13 @@ export async function saveBatchStudentStructureProgress(
       chunk.forEach((rec) => {
         const { id, ...payload } = rec;
         const cleanData = sanitizeForFirestore(payload);
-        batch.set(doc(db, 'structureProgress', id), cleanData, { merge: true });
+        batch.set(wsDoc('structureProgress', id), cleanData, { merge: true });
       });
       await batch.commit();
     }
     for (const item of structuresToUpdate) {
       await setDoc(
-        doc(db, 'structures', item.id),
+        wsDoc('structures', item.id),
         { excludedStudentIds: item.excludedStudentIds, updatedAt: now },
         { merge: true }
       );
@@ -1533,6 +1703,7 @@ export async function saveBatchStudentStructureProgress(
 }
 
 export async function deleteStudentStructureProgress(progressId: string): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<StudentStructureProgress[]>(CACHE_KEYS.STRUCTURE_PROGRESS, []);
   setCachedData(
     CACHE_KEYS.STRUCTURE_PROGRESS,
@@ -1541,7 +1712,7 @@ export async function deleteStudentStructureProgress(progressId: string): Promis
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'structureProgress', progressId));
+    await deleteDoc(wsDoc('structureProgress', progressId));
   } catch (err) {
     console.error('Firestore deleteStudentStructureProgress error (deleted locally):', err);
   }
@@ -1555,6 +1726,7 @@ export async function deleteStudentsFromStructure(
   structureId: string,
   studentDocIds: string[]
 ): Promise<void> {
+  assertWorkspaceWritable();
   if (!structureId || !studentDocIds || studentDocIds.length === 0) return;
   const targetSet = new Set(studentDocIds);
   const now = new Date().toISOString();
@@ -1591,13 +1763,13 @@ export async function deleteStudentsFromStructure(
   try {
     const batch = writeBatch(db);
     batch.set(
-      doc(db, 'structures', structureId),
+      wsDoc('structures', structureId),
       { excludedStudentIds: mergedExcluded, updatedAt: now },
       { merge: true }
     );
     progressToDelete.forEach((p) => {
       if (p.id) {
-        batch.delete(doc(db, 'structureProgress', p.id));
+        batch.delete(wsDoc('structureProgress', p.id));
       }
     });
     await batch.commit();
@@ -1613,6 +1785,7 @@ export async function restoreStudentsToStructure(
   structureId: string,
   studentDocIds?: string[]
 ): Promise<void> {
+  assertWorkspaceWritable();
   if (!structureId) return;
   const now = new Date().toISOString();
   const currentStructures = getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []);
@@ -1637,7 +1810,7 @@ export async function restoreStudentsToStructure(
 
   try {
     await setDoc(
-      doc(db, 'structures', structureId),
+      wsDoc('structures', structureId),
       { excludedStudentIds: nextExcluded, updatedAt: now },
       { merge: true }
     );
@@ -1653,10 +1826,11 @@ export async function restoreStudentsToStructure(
 export async function saveOvertimeEntry(
   entry: Omit<OvertimeEntry, 'id'> & { id?: string }
 ): Promise<OvertimeEntry> {
+  assertWorkspaceWritable();
   const docId =
     entry.id && entry.id.trim() !== ''
       ? entry.id
-      : doc(collection(db, 'overtimeEntries')).id;
+      : doc(wsCol('overtimeEntries')).id;
   const now = new Date().toISOString();
 
   const fullEntry: OvertimeEntry = {
@@ -1676,7 +1850,7 @@ export async function saveOvertimeEntry(
   try {
     const { id: _ignoreId, ...payload } = fullEntry;
     const cleanData = sanitizeForFirestore(payload);
-    await setDoc(doc(db, 'overtimeEntries', docId), cleanData, { merge: true });
+    await setDoc(wsDoc('overtimeEntries', docId), cleanData, { merge: true });
   } catch (err) {
     console.error('Firestore saveOvertimeEntry error (preserved locally):', err);
   }
@@ -1688,6 +1862,7 @@ export async function archiveOvertimeEntry(
   entryId: string,
   archived: boolean
 ): Promise<void> {
+  assertWorkspaceWritable();
   const now = new Date().toISOString();
   const current = getCachedData<OvertimeEntry[]>(CACHE_KEYS.OVERTIME_ENTRIES, []);
   const updated = current.map((e) =>
@@ -1705,7 +1880,7 @@ export async function archiveOvertimeEntry(
 
   try {
     await setDoc(
-      doc(db, 'overtimeEntries', entryId),
+      wsDoc('overtimeEntries', entryId),
       sanitizeForFirestore({
         archived,
         archivedAt: archived ? now : null,
@@ -1719,6 +1894,7 @@ export async function archiveOvertimeEntry(
 }
 
 export async function deleteOvertimeEntryPermanently(entryId: string): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<OvertimeEntry[]>(CACHE_KEYS.OVERTIME_ENTRIES, []);
   setCachedData(
     CACHE_KEYS.OVERTIME_ENTRIES,
@@ -1727,7 +1903,7 @@ export async function deleteOvertimeEntryPermanently(entryId: string): Promise<v
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'overtimeEntries', entryId));
+    await deleteDoc(wsDoc('overtimeEntries', entryId));
   } catch (err) {
     console.error('Firestore deleteOvertimeEntryPermanently error (deleted locally):', err);
   }
@@ -1736,6 +1912,7 @@ export async function deleteOvertimeEntryPermanently(entryId: string): Promise<v
 export async function saveOvertimeMonthlyConfig(
   config: OvertimeMonthlyConfig
 ): Promise<OvertimeMonthlyConfig> {
+  assertWorkspaceWritable();
   const now = new Date().toISOString();
   const docId = config.id || config.monthKey;
   const fullConfig: OvertimeMonthlyConfig = {
@@ -1754,7 +1931,7 @@ export async function saveOvertimeMonthlyConfig(
   try {
     const { id: _ignoreId, ...payload } = fullConfig;
     const cleanData = sanitizeForFirestore(payload);
-    await setDoc(doc(db, 'overtimeMonthlyConfigs', docId), cleanData, { merge: true });
+    await setDoc(wsDoc('overtimeMonthlyConfigs', docId), cleanData, { merge: true });
   } catch (err) {
     console.error('Firestore saveOvertimeMonthlyConfig error (preserved locally):', err);
   }
@@ -1800,14 +1977,14 @@ export async function importOvertimeBackupMerge(
     entries.forEach((entry) => {
       if (entry?.id) {
         const { id, ...payload } = entry;
-        batch.set(doc(db, 'overtimeEntries', id), sanitizeForFirestore(payload), { merge: true });
+        batch.set(wsDoc('overtimeEntries', id), sanitizeForFirestore(payload), { merge: true });
       }
     });
     configs.forEach((cfg) => {
       const key = cfg.monthKey || cfg.id;
       if (key) {
         const { id: _ignore, ...payload } = cfg;
-        batch.set(doc(db, 'overtimeMonthlyConfigs', key), sanitizeForFirestore(payload), { merge: true });
+        batch.set(wsDoc('overtimeMonthlyConfigs', key), sanitizeForFirestore(payload), { merge: true });
       }
     });
     await batch.commit();
@@ -1875,10 +2052,11 @@ function mergeWorkspaceCollections<
 export async function saveTeacherTask(
   task: Omit<TeacherTask, 'id'> & { id?: string }
 ): Promise<TeacherTask> {
+  assertWorkspaceWritable();
   const docId =
     task.id && task.id.trim() !== ''
       ? task.id
-      : doc(collection(db, 'teacherTasks')).id;
+      : doc(wsCol('teacherTasks')).id;
   const now = new Date().toISOString();
 
   const fullTask: TeacherTask = {
@@ -1900,7 +2078,7 @@ export async function saveTeacherTask(
 
   try {
     const { id: _ignoreId, ...payload } = fullTask;
-    await setDoc(doc(db, 'teacherTasks', docId), sanitizeForFirestore(payload));
+    await setDoc(wsDoc('teacherTasks', docId), sanitizeForFirestore(payload));
     unsyncedTaskIds.delete(docId);
   } catch (err) {
     unsyncedTaskIds.add(docId);
@@ -1913,6 +2091,7 @@ export async function saveTeacherTask(
 }
 
 export async function deleteTeacherTask(taskId: string): Promise<void> {
+  assertWorkspaceWritable();
   recentlyDeletedTaskIds.set(taskId, Date.now());
   unsyncedTaskIds.delete(taskId);
   pendingTaskWrites.add(taskId);
@@ -1925,7 +2104,7 @@ export async function deleteTeacherTask(taskId: string): Promise<void> {
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'teacherTasks', taskId));
+    await deleteDoc(wsDoc('teacherTasks', taskId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `teacherTasks/${taskId}`);
   } finally {
@@ -1936,10 +2115,11 @@ export async function deleteTeacherTask(taskId: string): Promise<void> {
 export async function saveTeacherNote(
   note: Omit<TeacherNote, 'id'> & { id?: string }
 ): Promise<TeacherNote> {
+  assertWorkspaceWritable();
   const docId =
     note.id && note.id.trim() !== ''
       ? note.id
-      : doc(collection(db, 'teacherNotes')).id;
+      : doc(wsCol('teacherNotes')).id;
   const now = new Date().toISOString();
 
   const fullNote: TeacherNote = {
@@ -1959,7 +2139,7 @@ export async function saveTeacherNote(
 
   try {
     const { id: _ignoreId, ...payload } = fullNote;
-    await setDoc(doc(db, 'teacherNotes', docId), sanitizeForFirestore(payload));
+    await setDoc(wsDoc('teacherNotes', docId), sanitizeForFirestore(payload));
     unsyncedNoteIds.delete(docId);
   } catch (err) {
     unsyncedNoteIds.add(docId);
@@ -1972,6 +2152,7 @@ export async function saveTeacherNote(
 }
 
 export async function deleteTeacherNote(noteId: string): Promise<void> {
+  assertWorkspaceWritable();
   recentlyDeletedNoteIds.set(noteId, Date.now());
   unsyncedNoteIds.delete(noteId);
   pendingNoteWrites.add(noteId);
@@ -1984,7 +2165,7 @@ export async function deleteTeacherNote(noteId: string): Promise<void> {
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'teacherNotes', noteId));
+    await deleteDoc(wsDoc('teacherNotes', noteId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `teacherNotes/${noteId}`);
   } finally {
@@ -2059,10 +2240,11 @@ function decodeLessonSummaryFromFirestore(raw: any): LessonSummaryData {
 export async function saveLessonSummary(
   summary: LessonSummaryData
 ): Promise<LessonSummaryData> {
+  assertWorkspaceWritable();
   const docId =
     summary.id && summary.id.trim() !== ''
       ? summary.id
-      : doc(collection(db, 'lessonSummaries')).id;
+      : doc(wsCol('lessonSummaries')).id;
   const now = new Date().toISOString();
 
   const fullSummary: LessonSummaryData = decodeLessonSummaryFromFirestore({
@@ -2075,11 +2257,11 @@ export async function saveLessonSummary(
   const current = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
   const updated = [fullSummary, ...current.filter((s) => s.id !== docId)];
   try {
-    localStorage.setItem(CACHE_KEYS.LESSON_SUMMARIES, JSON.stringify(updated));
+    localStorage.setItem(wsCacheKey(CACHE_KEYS.LESSON_SUMMARIES), JSON.stringify(updated));
   } catch {
     // Browser localStorage is ~5MB; fall back to keeping the newest 20 locally while Firestore keeps all
     try {
-      localStorage.setItem(CACHE_KEYS.LESSON_SUMMARIES, JSON.stringify(updated.slice(0, 20)));
+      localStorage.setItem(wsCacheKey(CACHE_KEYS.LESSON_SUMMARIES), JSON.stringify(updated.slice(0, 20)));
     } catch {
       // ignore if browser storage is completely full
     }
@@ -2088,7 +2270,7 @@ export async function saveLessonSummary(
 
   try {
     const { id: _ignoreId, ...payload } = fullSummary;
-    await setDoc(doc(db, 'lessonSummaries', docId), encodeLessonSummaryForFirestore(payload));
+    await setDoc(wsDoc('lessonSummaries', docId), encodeLessonSummaryForFirestore(payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `lessonSummaries/${docId}`);
   }
@@ -2097,6 +2279,7 @@ export async function saveLessonSummary(
 }
 
 export async function deleteLessonSummary(summaryId: string): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<LessonSummaryData[]>(CACHE_KEYS.LESSON_SUMMARIES, []);
   setCachedData(
     CACHE_KEYS.LESSON_SUMMARIES,
@@ -2105,7 +2288,7 @@ export async function deleteLessonSummary(summaryId: string): Promise<void> {
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'lessonSummaries', summaryId));
+    await deleteDoc(wsDoc('lessonSummaries', summaryId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `lessonSummaries/${summaryId}`);
   }
@@ -2118,10 +2301,11 @@ export async function deleteLessonSummary(summaryId: string): Promise<void> {
 export async function saveLessonVideo(
   project: Omit<LessonVideoProject, 'id'> & { id?: string }
 ): Promise<LessonVideoProject> {
+  assertWorkspaceWritable();
   const docId =
     project.id && project.id.trim() !== ''
       ? project.id
-      : doc(collection(db, 'lessonVideos')).id;
+      : doc(wsCol('lessonVideos')).id;
   const now = new Date().toISOString();
 
   const fullProject: LessonVideoProject = {
@@ -2134,10 +2318,10 @@ export async function saveLessonVideo(
   const current = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
   const updated = [fullProject, ...current.filter((v) => v.id !== docId)];
   try {
-    localStorage.setItem(CACHE_KEYS.LESSON_VIDEOS, JSON.stringify(updated));
+    localStorage.setItem(wsCacheKey(CACHE_KEYS.LESSON_VIDEOS), JSON.stringify(updated));
   } catch {
     try {
-      localStorage.setItem(CACHE_KEYS.LESSON_VIDEOS, JSON.stringify(updated.slice(0, 20)));
+      localStorage.setItem(wsCacheKey(CACHE_KEYS.LESSON_VIDEOS), JSON.stringify(updated.slice(0, 20)));
     } catch {
       // ignore if browser storage is full
     }
@@ -2146,7 +2330,7 @@ export async function saveLessonVideo(
 
   try {
     const { id: _ignoreId, ...payload } = fullProject;
-    await setDoc(doc(db, 'lessonVideos', docId), sanitizeForFirestore(payload));
+    await setDoc(wsDoc('lessonVideos', docId), sanitizeForFirestore(payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `lessonVideos/${docId}`);
   }
@@ -2155,6 +2339,7 @@ export async function saveLessonVideo(
 }
 
 export async function deleteLessonVideo(videoId: string): Promise<void> {
+  assertWorkspaceWritable();
   const current = getCachedData<LessonVideoProject[]>(CACHE_KEYS.LESSON_VIDEOS, []);
   setCachedData(
     CACHE_KEYS.LESSON_VIDEOS,
@@ -2163,7 +2348,7 @@ export async function deleteLessonVideo(videoId: string): Promise<void> {
   notifySubscribers();
 
   try {
-    await deleteDoc(doc(db, 'lessonVideos', videoId));
+    await deleteDoc(wsDoc('lessonVideos', videoId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `lessonVideos/${videoId}`);
   }
@@ -2208,18 +2393,18 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       lessonSummariesSnap,
       lessonVideosSnap,
     ] = await Promise.allSettled([
-      getDocs(collection(db, 'students')),
-      getDocs(collection(db, 'exams')),
-      getDocs(collection(db, 'results')),
-      getDoc(doc(db, 'settings', SETTINGS_ID)),
-      getDocs(collection(db, 'structures')),
-      getDocs(collection(db, 'structureProgress')),
-      getDocs(collection(db, 'overtimeEntries')),
-      getDocs(collection(db, 'overtimeMonthlyConfigs')),
-      getDocs(collection(db, 'teacherTasks')),
-      getDocs(collection(db, 'teacherNotes')),
-      getDocs(collection(db, 'lessonSummaries')),
-      getDocs(collection(db, 'lessonVideos')),
+      getDocs(wsCol('students')),
+      getDocs(wsCol('exams')),
+      getDocs(wsCol('results')),
+      getDoc(wsDoc('settings', SETTINGS_ID)),
+      getDocs(wsCol('structures')),
+      getDocs(wsCol('structureProgress')),
+      getDocs(wsCol('overtimeEntries')),
+      getDocs(wsCol('overtimeMonthlyConfigs')),
+      getDocs(wsCol('teacherTasks')),
+      getDocs(wsCol('teacherNotes')),
+      getDocs(wsCol('lessonSummaries')),
+      getDocs(wsCol('lessonVideos')),
     ]);
 
     let students = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
@@ -2259,10 +2444,10 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       }
     }
 
-    let settings = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+    let settings = getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings());
     if (settingsSnap.status === 'fulfilled' && settingsSnap.value.exists()) {
       settings = {
-        ...DEFAULT_SETTINGS,
+        ...getWorkspaceDefaultSettings(),
         ...settingsSnap.value.data(),
       } as TeacherSettings;
       setCachedData(CACHE_KEYS.SETTINGS, settings);
@@ -2400,7 +2585,7 @@ export async function syncAllDataFromFirestore(): Promise<RealtimeData> {
       students: getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []),
       exams: getCachedData<Exam[]>(CACHE_KEYS.EXAMS, []),
       results: getCachedData<ExamResult[]>(CACHE_KEYS.RESULTS, []),
-      settings: getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS),
+      settings: getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings()),
       structures: getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []),
       structureProgress: getCachedData<StudentStructureProgress[]>(CACHE_KEYS.STRUCTURE_PROGRESS, []),
       overtimeEntries: getCachedData<OvertimeEntry[]>(CACHE_KEYS.OVERTIME_ENTRIES, []),
@@ -2425,7 +2610,7 @@ export function subscribeToRealtimeData(
       students: getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []),
       exams: getCachedData<Exam[]>(CACHE_KEYS.EXAMS, []),
       results: getCachedData<ExamResult[]>(CACHE_KEYS.RESULTS, []),
-      settings: getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, DEFAULT_SETTINGS),
+      settings: getCachedData<TeacherSettings>(CACHE_KEYS.SETTINGS, getWorkspaceDefaultSettings()),
       structures: getCachedData<ExamStructure[]>(CACHE_KEYS.STRUCTURES, []),
       structureProgress: getCachedData<StudentStructureProgress[]>(CACHE_KEYS.STRUCTURE_PROGRESS, []),
       overtimeEntries: getCachedData<OvertimeEntry[]>(CACHE_KEYS.OVERTIME_ENTRIES, []),
@@ -2506,7 +2691,7 @@ export function subscribeToRealtimeData(
     // مستمع الطلاب Students Listener
     try {
       const unsubStudents = onSnapshot(
-        collection(db, 'students'),
+        wsCol('students'),
         (snapshot) => {
           resetRetryBackoff();
           const firestoreStudents = snapshot.docs.map((item) => ({
@@ -2529,7 +2714,7 @@ export function subscribeToRealtimeData(
     // مستمع الامتحانات Exams Listener
     try {
       const unsubExams = onSnapshot(
-        collection(db, 'exams'),
+        wsCol('exams'),
         (snapshot) => {
           resetRetryBackoff();
           const firestoreExams = snapshot.docs.map((item) => ({
@@ -2552,7 +2737,7 @@ export function subscribeToRealtimeData(
     // مستمع النتائج Results Listener
     try {
       const unsubResults = onSnapshot(
-        collection(db, 'results'),
+        wsCol('results'),
         (snapshot) => {
           resetRetryBackoff();
           const firestoreResults = snapshot.docs.map((item) => ({
@@ -2575,11 +2760,11 @@ export function subscribeToRealtimeData(
     // مستمع الإعدادات Settings Listener
     try {
       const unsubSettings = onSnapshot(
-        doc(db, 'settings', SETTINGS_ID),
+        wsDoc('settings', SETTINGS_ID),
         (snapshot) => {
           if (snapshot.exists()) {
             const freshSettings = {
-              ...DEFAULT_SETTINGS,
+              ...getWorkspaceDefaultSettings(),
               ...snapshot.data(),
             } as TeacherSettings;
             setCachedData(CACHE_KEYS.SETTINGS, freshSettings);
@@ -2597,7 +2782,7 @@ export function subscribeToRealtimeData(
     // مستمع الهياكل Structures Listener
     try {
       const unsubStructures = onSnapshot(
-        collection(db, 'structures'),
+        wsCol('structures'),
         (snapshot) => {
           resetRetryBackoff();
           const firestoreStructures = snapshot.docs.map((item) => ({
@@ -2620,7 +2805,7 @@ export function subscribeToRealtimeData(
     // مستمع تقدم الطلاب بالهياكل StructureProgress Listener
     try {
       const unsubStructureProgress = onSnapshot(
-        collection(db, 'structureProgress'),
+        wsCol('structureProgress'),
         (snapshot) => {
           resetRetryBackoff();
           const firestoreProgress = snapshot.docs.map((item) => ({
@@ -2643,7 +2828,7 @@ export function subscribeToRealtimeData(
     // مستمع سجلات الأوفر تايم OvertimeEntries Listener (مع حماية البيانات المحلية)
     try {
       const unsubOvertimeEntries = onSnapshot(
-        collection(db, 'overtimeEntries'),
+        wsCol('overtimeEntries'),
         (snapshot) => {
           const firestoreEntries = snapshot.docs.map((item) => ({
             id: item.id,
@@ -2667,7 +2852,7 @@ export function subscribeToRealtimeData(
     // مستمع إعدادات الشهور المالية OvertimeMonthlyConfigs Listener
     try {
       const unsubOvertimeMonths = onSnapshot(
-        collection(db, 'overtimeMonthlyConfigs'),
+        wsCol('overtimeMonthlyConfigs'),
         (snapshot) => {
           const firestoreMonths = snapshot.docs.map((item) => ({
             id: item.id,
@@ -2691,7 +2876,7 @@ export function subscribeToRealtimeData(
     // مستمع لوحة مهام المستر TeacherTasks Listener
     try {
       const unsubTeacherTasks = onSnapshot(
-        collection(db, 'teacherTasks'),
+        wsCol('teacherTasks'),
         (snapshot) => {
           const firestoreTasks = snapshot.docs.map((item) => ({
             id: item.id,
@@ -2726,7 +2911,7 @@ export function subscribeToRealtimeData(
     // مستمع ملاحظات و To-Do المعلم TeacherNotes Listener
     try {
       const unsubTeacherNotes = onSnapshot(
-        collection(db, 'teacherNotes'),
+        wsCol('teacherNotes'),
         (snapshot) => {
           const firestoreNotes = snapshot.docs.map((item) => ({
             id: item.id,
@@ -2761,7 +2946,7 @@ export function subscribeToRealtimeData(
     // مستمع ملخصات الدروس PDF LessonSummaries Listener
     try {
       const unsubLessonSummaries = onSnapshot(
-        collection(db, 'lessonSummaries'),
+        wsCol('lessonSummaries'),
         (snapshot) => {
           const firestoreSummaries = snapshot.docs.map((item) =>
             decodeLessonSummaryFromFirestore({
@@ -2790,7 +2975,7 @@ export function subscribeToRealtimeData(
     // مستمع مشاريع فيديو الشرح التفاعلي LessonVideos Listener
     try {
       const unsubLessonVideos = onSnapshot(
-        collection(db, 'lessonVideos'),
+        wsCol('lessonVideos'),
         (snapshot) => {
           const firestoreVideos = snapshot.docs.map((item) => ({
             id: item.id,
@@ -2840,6 +3025,7 @@ export function subscribeToRealtimeData(
    ========================================================= */
 
 export async function clearAllData(): Promise<void> {
+  assertWorkspaceWritable();
   const batch = writeBatch(db);
 
   const collectionNames = [
@@ -2853,7 +3039,7 @@ export async function clearAllData(): Promise<void> {
 
   for (const collectionName of collectionNames) {
     const snapshot = await getDocs(
-      collection(db, collectionName)
+      wsCol(collectionName)
     );
 
     snapshot.docs.forEach((item) => {

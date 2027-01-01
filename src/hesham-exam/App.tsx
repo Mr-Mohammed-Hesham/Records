@@ -47,7 +47,7 @@ import {
 
 interface HeshamExamAppProps {
   onBackToRecords?: () => void;
-  externalUser?: User | null;
+  externalUser?: User | { email?: string | null; displayName?: string | null; photoURL?: string | null; uid?: string } | null;
 }
 
 const EXAM_DRAFT_STORAGE_KEY = "hesham_exam_active_draft_v1";
@@ -61,7 +61,7 @@ export default function App({ onBackToRecords, externalUser }: HeshamExamAppProp
   // ============================================================
   // AUTHENTICATION
   // ============================================================
-  const [currentUser, setCurrentUser] = useState<User | null>(externalUser || null);
+  const [currentUser, setCurrentUser] = useState<any>(externalUser || null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
 
   // ============================================================

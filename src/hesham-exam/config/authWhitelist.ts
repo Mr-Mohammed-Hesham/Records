@@ -1,25 +1,26 @@
-/**
- * Authorized Google Accounts Whitelist for Hesham Exam Platform.
- * 
- * Only accounts listed in this whitelist are permitted to access the platform,
- * generate exams, and manage saved exams in Firestore.
- * 
- * If a user attempts to sign in with an unlisted Google account,
- * they will be signed out immediately with an authorization warning in Arabic.
- */
-
-export const ALLOWED_EMAILS: string[] = [
-  "mr.mohamed.hesham93@gmail.com",
-  "mohammedhesham872@gmail.com",
-];
+import {
+  isSuperAdminEmail,
+  normalizeEmail,
+} from "../../services/workspaceContext";
 
 /**
- * Checks if the given email address is in the authorization whitelist (case-insensitive).
+ * Dynamic authorization check backed by the main platform session
+ * (Super Admin + Firestore `allowedUsers` allowlist).
  */
 export function isEmailWhitelisted(email?: string | null): boolean {
   if (!email || typeof email !== "string") return false;
-  const normalized = email.trim().toLowerCase();
-  return ALLOWED_EMAILS.some(
-    (allowed) => (allowed || "").trim().toLowerCase() === normalized
-  );
+  const clean = normalizeEmail(email);
+  if (isSuperAdminEmail(clean)) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = localStorage.getItem("mmh_verified_teacher_session");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return (
+      Boolean(parsed?.isVerifiedTeacher) &&
+      normalizeEmail(parsed?.email) === clean
+    );
+  } catch {
+    return false;
+  }
 }

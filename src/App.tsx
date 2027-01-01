@@ -26,6 +26,10 @@ import {
   BookOpen,
   Video,
   Radio,
+  Shield,
+  ArrowRight,
+  Eye,
+  Pencil,
 } from 'lucide-react';
 
 import {
@@ -43,6 +47,8 @@ import {
   TeacherNote,
   LessonSummaryData,
   LessonVideoProject,
+  AllowedUserRecord,
+  PlatformRole,
 } from './types';
 
 import {
@@ -61,9 +67,10 @@ import {
 } from './utils/activityTracker';
 
 import {
-  auth,
   signInWithGoogle,
   signOutTeacher,
+  subscribeToAuth,
+  type VerifiedTeacherUser,
   getTeacherSettings,
   saveTeacherSettings,
   subscribeToRealtimeData,
@@ -101,16 +108,18 @@ import {
   seedSampleData,
   clearAllData,
   DEFAULT_SETTINGS,
+  getWorkspaceDefaultSettings,
   getStoredTeacherSession,
   saveTeacherSession,
   clearTeacherSession,
   isAllowedEmail,
+  setActiveWorkspace,
+  resetActiveWorkspace,
+  getWorkspaceState,
+  subscribeWorkspaceContext,
+  isSuperAdminEmail,
+  SUPER_ADMIN_EMAIL,
 } from './services/firebase';
-
-import {
-  onAuthStateChanged,
-  User,
-} from 'firebase/auth';
 
 /* =========================================================
    VIEWS
@@ -127,6 +136,8 @@ import { OvertimeView } from './components/OvertimeView';
 import { TeacherWorkspaceView } from './components/TeacherWorkspaceView';
 import { LessonSummariesView } from './components/LessonSummariesView';
 import { LessonVideoView } from './components/LessonVideoView';
+import { AdminPanelView } from './components/AdminPanelView';
+import { ProfileModal } from './components/ProfileModal';
 import HeshamExamApp from './hesham-exam/App';
 
 /* =========================================================
@@ -162,10 +173,7 @@ import {
 
 import { AppLoader } from './components/AppLoader';
 
-import {
-  LoginPage,
-  OFFICIAL_EMAILS,
-} from './components/LoginPage';
+import { LoginPage } from './components/LoginPage';
 import {
   useLanguage,
   LanguageSwitcher,
@@ -189,6 +197,7 @@ type ViewMode =
   | 'reports'
   | 'overtime'
   | 'workspace'
+  | 'admin-panel'
   | 'settings';
 
 /* =========================================================
@@ -289,7 +298,18 @@ export default function App() {
     useState(false);
 
   const [currentUser, setCurrentUser] =
-    useState<User | null>(null);
+    useState<VerifiedTeacherUser | null>(null);
+
+  const [wsState, setWsState] = useState(() => getWorkspaceState());
+
+  const [isProfileModalOpen, setIsProfileModalOpen] =
+    useState(false);
+
+  useEffect(() => {
+    return subscribeWorkspaceContext((next) => {
+      setWsState(next);
+    });
+  }, []);
 
   /* =======================================================
      DARK MODE
@@ -347,30 +367,35 @@ export default function App() {
      ======================================================= */
 
   useEffect(() => {
-    // Check initial stored teacher session
+    const applyAuthorizedUser = (user: VerifiedTeacherUser) => {
+      saveTeacherSession(user);
+      setCurrentUser(user);
+      setActiveWorkspace({
+        ownerEmail: user.email,
+        ownerName: user.displayName,
+        ownerPhotoURL: user.photoURL || '',
+        ownerSubject: user.subject || '',
+        readOnly: false,
+        isImpersonating: false,
+      });
+    };
+
     const stored = getStoredTeacherSession();
-    if (stored) {
-      setCurrentUser(stored as any);
+    if (stored && isAllowedEmail(stored.email)) {
+      applyAuthorizedUser(stored);
       setAuthInitialized(true);
     }
 
-    const unsubscribe =
-      onAuthStateChanged(
-        auth,
-        (user) => {
-          if (user && isAllowedEmail(user.email)) {
-            saveTeacherSession(user);
-            setCurrentUser(user);
-          } else if (!user) {
-            const fallback = getStoredTeacherSession();
-            setCurrentUser(fallback ? (fallback as any) : null);
-          } else {
-            clearTeacherSession();
-            setCurrentUser(null);
-          }
-          setAuthInitialized(true);
-        }
-      );
+    const unsubscribe = subscribeToAuth((user) => {
+      if (user && isAllowedEmail(user.email)) {
+        applyAuthorizedUser(user);
+      } else {
+        clearTeacherSession();
+        resetActiveWorkspace();
+        setCurrentUser(null);
+      }
+      setAuthInitialized(true);
+    });
 
     return () => unsubscribe();
   }, []);
@@ -378,6 +403,57 @@ export default function App() {
   const isAuthorized =
     !!currentUser &&
     isAllowedEmail(currentUser.email);
+
+  const activeRole: PlatformRole = currentUser?.role || (currentUser && isSuperAdminEmail(currentUser.email) ? 'super_admin' : 'teacher');
+  const isSuperAdmin = activeRole === 'super_admin';
+  const isAdminRole = activeRole === 'admin';
+
+  useEffect(() => {
+    if (currentView === 'admin-panel' && !isSuperAdmin && !isAdminRole) {
+      setCurrentView('dashboard');
+    }
+  }, [currentView, isSuperAdmin, isAdminRole]);
+
+  const activeBrandLogo =
+    wsState.ownerPhotoURL ||
+    settings.customLogoUrl ||
+    `${import.meta.env.BASE_URL}teacher-logo.jpg`;
+
+  const activeDisplayName =
+    wsState.ownerName ||
+    settings.teacherName ||
+    currentUser?.displayName ||
+    '';
+
+  const handleReturnToMyWorkspace = useCallback(() => {
+    if (!currentUser) return;
+    setActiveWorkspace({
+      ownerEmail: currentUser.email,
+      ownerName: currentUser.displayName,
+      ownerPhotoURL: currentUser.photoURL || '',
+      ownerSubject: currentUser.subject || '',
+      readOnly: false,
+      isImpersonating: false,
+    });
+    setCurrentView('admin-panel');
+    setSelectedStudent(null);
+  }, [currentUser]);
+
+  const handleOpenTeacherWorkspace = useCallback(
+    (target: AllowedUserRecord, readOnly: boolean) => {
+      setActiveWorkspace({
+        ownerEmail: target.email,
+        ownerName: target.displayName,
+        ownerPhotoURL: target.photoURL || '',
+        ownerSubject: target.subject || '',
+        readOnly,
+        isImpersonating: true,
+      });
+      setSelectedStudent(null);
+      setCurrentView('dashboard');
+    },
+    []
+  );
 
   /* =======================================================
      MODALS
@@ -990,19 +1066,49 @@ export default function App() {
       return;
     }
 
-    if (!currentUser || !isAuthorized) {
+    if (!currentUser || !isAuthorized || !wsState.ownerEmail) {
+      setStudents([]);
+      setExams([]);
+      setResults([]);
+      setStructures([]);
+      setStructureProgress([]);
+      setOvertimeEntries([]);
+      setOvertimeMonthlyConfigs([]);
+      setTeacherTasks([]);
+      setTeacherNotes([]);
+      setLessonSummaries([]);
+      setLessonVideos([]);
+      setSettings(getWorkspaceDefaultSettings());
+      setSelectedStudent(null);
       setLoading(false);
       return;
     }
 
+    // Clear stale workspace arrays immediately on workspace switch
+    setLoading(true);
+    setStudents([]);
+    setExams([]);
+    setResults([]);
+    setStructures([]);
+    setStructureProgress([]);
+    setOvertimeEntries([]);
+    setOvertimeMonthlyConfigs([]);
+    setTeacherTasks([]);
+    setTeacherNotes([]);
+    setLessonSummaries([]);
+    setLessonVideos([]);
+    setSettings(getWorkspaceDefaultSettings());
+    setSelectedStudent(null);
+
+    let cancelled = false;
     let unsubscribe:
       | (() => void)
       | undefined;
 
     async function init() {
       try {
-        // Start realtime subscription immediately - this instantly serves local cache
         unsubscribe = subscribeToRealtimeData((data) => {
+          if (cancelled) return;
           setStudents(data.students);
           setExams(data.exams);
           setResults(data.results);
@@ -1018,35 +1124,21 @@ export default function App() {
           setLoading(false);
         });
 
-        // Direct concurrent cloud fetch to guarantee all documents are loaded
         syncAllDataFromFirestore()
           .then((fresh) => {
-            if (
-              fresh.students.length > 0 ||
-              fresh.exams.length > 0 ||
-              fresh.results.length > 0 ||
-              (fresh.structures && fresh.structures.length > 0) ||
-              (fresh.structureProgress && fresh.structureProgress.length > 0) ||
-              (fresh.overtimeEntries && fresh.overtimeEntries.length > 0) ||
-              (fresh.overtimeMonthlyConfigs && fresh.overtimeMonthlyConfigs.length > 0) ||
-              (fresh.teacherTasks && fresh.teacherTasks.length > 0) ||
-              (fresh.teacherNotes && fresh.teacherNotes.length > 0) ||
-              (fresh.lessonSummaries && fresh.lessonSummaries.length > 0) ||
-              (fresh.lessonVideos && fresh.lessonVideos.length > 0)
-            ) {
-              setStudents(fresh.students);
-              setExams(fresh.exams);
-              setResults(fresh.results);
-              setSettings(fresh.settings);
-              setStructures(fresh.structures || []);
-              setStructureProgress(fresh.structureProgress || []);
-              setOvertimeEntries(fresh.overtimeEntries || []);
-              setOvertimeMonthlyConfigs(fresh.overtimeMonthlyConfigs || []);
-              setTeacherTasks(fresh.teacherTasks || []);
-              setTeacherNotes(fresh.teacherNotes || []);
-              setLessonSummaries(fresh.lessonSummaries || []);
-              setLessonVideos(fresh.lessonVideos || []);
-            }
+            if (cancelled) return;
+            setStudents(fresh.students);
+            setExams(fresh.exams);
+            setResults(fresh.results);
+            setSettings(fresh.settings);
+            setStructures(fresh.structures || []);
+            setStructureProgress(fresh.structureProgress || []);
+            setOvertimeEntries(fresh.overtimeEntries || []);
+            setOvertimeMonthlyConfigs(fresh.overtimeMonthlyConfigs || []);
+            setTeacherTasks(fresh.teacherTasks || []);
+            setTeacherNotes(fresh.teacherNotes || []);
+            setLessonSummaries(fresh.lessonSummaries || []);
+            setLessonVideos(fresh.lessonVideos || []);
           })
           .catch((err) => {
             console.debug('Direct initial sync:', err);
@@ -1054,18 +1146,21 @@ export default function App() {
       } catch (err) {
         console.warn('Initialization info:', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
     init();
 
     return () => {
+      cancelled = true;
       if (unsubscribe) {
         unsubscribe();
       }
     };
-  }, [authInitialized, currentUser, isAuthorized]);
+  }, [authInitialized, currentUser?.email, wsState.ownerEmail, isAuthorized]);
 
   /* =======================================================
      KEEP SELECTED STUDENT UPDATED
@@ -1132,31 +1227,35 @@ export default function App() {
   useEffect(() => {
     if (
       !loading &&
+      currentUser &&
+      wsState.ownerEmail &&
+      !wsState.isImpersonating &&
       students.length === 0 &&
       exams.length === 0
     ) {
-      const hasPrompted =
-        localStorage.getItem(
-          'mmh_sample_prompted'
-        );
+      const promptKey = `records_sample_prompted_${wsState.ownerEmail}`;
+      const hasPrompted = localStorage.getItem(promptKey);
 
       if (!hasPrompted) {
-        localStorage.setItem(
-          'mmh_sample_prompted',
-          'true'
-        );
-
+        localStorage.setItem(promptKey, 'true');
         addToast(
-          'Welcome Mr. Mohamed Hesham! النظام جاهز، ويمكنك البدء بإضافة الطلاب والامتحانات.',
+          tr(
+            `مرحباً ${currentUser.displayName || ''}! صفحتك الخاصة في Records جاهزة، يمكنك البدء بإضافة الطلاب والامتحانات.`,
+            `Welcome ${currentUser.displayName || ''}! Your personal Records workspace is ready.`
+          ),
           'info'
         );
       }
     }
   }, [
     loading,
+    currentUser,
+    wsState.ownerEmail,
+    wsState.isImpersonating,
     students.length,
     exams.length,
     addToast,
+    tr,
   ]);
 
   /* =======================================================
@@ -2225,6 +2324,14 @@ export default function App() {
         if (user && isAllowedEmail(user.email)) {
           saveTeacherSession(user);
           setCurrentUser(user);
+          setActiveWorkspace({
+            ownerEmail: user.email,
+            ownerName: user.displayName,
+            ownerPhotoURL: user.photoURL || '',
+            ownerSubject: user.subject || '',
+            readOnly: false,
+            isImpersonating: false,
+          });
           addToast(
             `مرحباً بك! تم تسجيل الدخول: ${
               user.displayName ||
@@ -2264,6 +2371,7 @@ export default function App() {
         );
       } finally {
         clearTeacherSession();
+        resetActiveWorkspace();
         setCurrentUser(null);
         setConfirmModalConfig((prev) => ({
           ...prev,
@@ -2380,12 +2488,15 @@ export default function App() {
       students: tr('إدارة ملفات الطلاب وقائمة الكورس', 'Students & Course Enrollment'),
       exams: tr('سجلات الامتحانات', 'Exams Records'),
       structures: tr('قسم الهياكل ومتابعة حل الأسئلة ونسب الصحة', 'Structures & Progress Tracking'),
-      'exam-generator': tr('منصة صناعة وتوليد الامتحانات الذكية (Hesham-Exam)', 'Smart Exam Generator (Hesham-Exam)'),
+      'exam-generator': tr('منصة صناعة وتوليد الامتحانات الذكية', 'Smart Exam Generator'),
       'lesson-summaries': tr('ملخصات الدروس PDF', 'Lesson Summaries PDF Studio'),
       'lesson-video': tr('فيديو الشرح التفاعلي', 'Interactive Motion Video Studio'),
       reports: tr('التقارير الأكاديمية والرسوم البيانية', 'Academic Reports & Analytics'),
       overtime: tr('قسم المالية وحساب الأوفر تايم', 'Finance & Overtime'),
       workspace: tr('مساحة عمل المعلم', 'Teacher Workspace'),
+      'admin-panel': isSuperAdmin
+        ? tr('إدارة المدرسين والمشرفين', 'Manage Teachers & Admins')
+        : tr('دليل المدرسين (اطلاع فقط)', 'Teachers Directory (Read-Only)'),
       settings: tr('إعدادات المنصة', 'Platform Settings'),
     };
     if (labels[view]) {
@@ -2686,6 +2797,18 @@ export default function App() {
       icon: Kanban,
       badge: activeTasksCount || null,
     },
+    ...(isSuperAdmin || isAdminRole
+      ? [
+          {
+            id: 'admin-panel',
+            label: isSuperAdmin
+              ? tr('إدارة المدرسين والأدمن', 'Manage Users')
+              : tr('دليل المدرسين (اطلاع)', 'Teachers Directory'),
+            icon: Shield,
+            badge: null,
+          },
+        ]
+      : []),
     {
       id: 'settings',
       label: tr('الإعدادات', 'Settings'),
@@ -2727,8 +2850,17 @@ export default function App() {
           if (user && isAllowedEmail(user.email)) {
             saveTeacherSession(user);
             setCurrentUser(user);
+            setActiveWorkspace({
+              ownerEmail: user.email,
+              ownerName: user.displayName,
+              ownerPhotoURL: user.photoURL || '',
+              ownerSubject: user.subject || '',
+              readOnly: false,
+              isImpersonating: false,
+            });
           } else {
             clearTeacherSession();
+            resetActiveWorkspace();
             setCurrentUser(null);
           }
         }}
@@ -2858,11 +2990,11 @@ export default function App() {
             </button>
           </div>
 
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 font-bold">
+          <div className="hidden xl:flex items-center gap-2 text-[11px] text-slate-400 font-bold shrink-0 whitespace-nowrap">
             <span>
               {tr(
-                'المنصة الموحدة للمستر محمد هشام (التسجيل • الامتحانات • الملخصات • فيديو الشرح)',
-                'Mr. Mohamed Hesham Unified Platform (Records • Exams • Summaries • Video)'
+                'Records • التسجيل • الامتحانات • الملخصات • فيديو الشرح',
+                'Records • Exams • Summaries • Video'
               )}
             </span>
           </div>
@@ -2870,7 +3002,7 @@ export default function App() {
       </div>
 
       {currentView === 'exam-generator' ? (
-        <div className="flex-1 flex flex-col">
+        <div key={wsState.ownerEmail || 'none'} className="flex-1 flex flex-col">
           <HeshamExamApp
             externalUser={currentUser}
             onBackToRecords={() => navigateTo('dashboard')}
@@ -2915,40 +3047,39 @@ export default function App() {
             >
               <div className="relative w-8 h-8 sm:w-10 sm:h-10 rounded-xl p-0.5 bg-gradient-to-br from-amber-400 via-orange-500 to-amber-600 shadow-md shadow-amber-500/20 shrink-0 overflow-hidden">
                 <img
-                  src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
-                  alt="Mr Mohammed Hesham"
+                  src={activeBrandLogo}
+                  alt={activeDisplayName || 'Records'}
                   className="w-full h-full object-cover rounded-[10px]"
                   referrerPolicy="no-referrer"
                 />
               </div>
 
-              <div className="hidden sm:block min-w-0">
+              <div className="hidden sm:block min-w-0 max-w-[140px]">
                 <div className="text-amber-500 font-extrabold text-sm sm:text-base leading-tight font-sans tracking-wide truncate">
-                  Mr. Mohamed{' '}
-                  <span className="text-slate-900 dark:text-white font-black">
-                    Hesham
-                  </span>
+                  Records
                 </div>
 
-                <p className="text-[10px] text-slate-400 dark:text-slate-400 tracking-wider font-sans">
-                  Academic Records & Management
+                <p className="text-[10px] text-slate-400 dark:text-slate-400 tracking-wider font-sans truncate">
+                  {activeDisplayName || tr('السجلات الأكاديمية', 'Academic Records')}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Header Tools (scrollable on narrow phones so every icon is always reachable) */}
-          <div className="flex-1 min-w-0 flex items-center justify-start sm:justify-end gap-1 sm:gap-2 overflow-x-auto no-scrollbar touch-pan-x py-1">
+          {/* Header Tools (use justify-start so items never clip behind brand in RTL overflow) */}
+          <div className="flex-1 min-w-0 flex items-center justify-start xl:justify-end gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar touch-pan-x py-1">
 
             {/* Global Bilingual Switcher (Egypt Flag for Arabic / EN) */}
-            <LanguageSwitcher variant="compact" />
+            <div className="shrink-0">
+              <LanguageSwitcher variant="compact" />
+            </div>
 
-            {/* Quick Live Quran Radio Button (always visible on phone & laptop) */}
+            {/* Quick Live Quran Radio Button (always visible on phone, laptop & desktop) */}
             <button
               id="btn-quran-radio-header"
               type="button"
               onClick={() => openQuranRadioModal()}
-              className="p-1.5 sm:px-2.5 sm:py-2 border border-emerald-500/35 dark:border-emerald-500/40 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+              className="p-1.5 sm:p-2 xl:px-2.5 border border-emerald-500/35 dark:border-emerald-500/40 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
               title={tr('إذاعة القرآن الكريم مباشر', 'Live Quran Radio')}
               aria-label={tr('إذاعة القرآن الكريم', 'Quran Radio')}
             >
@@ -2961,7 +3092,7 @@ export default function App() {
               id="btn-smart-alerts-bell"
               type="button"
               onClick={() => setIsAlertsDrawerOpen(true)}
-              className={`relative px-1.5 py-1.5 sm:px-2.5 sm:py-2 border rounded-xl text-xs font-bold flex items-center gap-1 transition-all shadow-xs cursor-pointer shrink-0 ${
+              className={`relative p-1.5 sm:p-2 2xl:px-2.5 border rounded-xl text-xs font-bold flex items-center gap-1 transition-all shadow-xs cursor-pointer shrink-0 whitespace-nowrap ${
                 smartAlerts.length > 0
                   ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2970,7 +3101,7 @@ export default function App() {
               aria-label={tr('التنبيهات', 'Alerts')}
             >
               <BellRing className={`w-4 h-4 shrink-0 ${urgentAlertsCount > 0 ? 'text-rose-500' : 'text-amber-500'}`} />
-              <span className="hidden xl:inline">{tr('التنبيهات', 'Alerts')}</span>
+              <span className="hidden 2xl:inline">{tr('التنبيهات', 'Alerts')}</span>
               {smartAlerts.length > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-mono tabular-nums text-[10px] font-black leading-tight">
                   {smartAlerts.length}
@@ -2978,35 +3109,34 @@ export default function App() {
               )}
             </button>
 
-            {/* Platform Refresh Button (تحديث المنصة) */}
+            {/* Platform Refresh Button */}
             <button
               id="btn-refresh-platform"
               onClick={handleRefreshPlatform}
               disabled={isRefreshingPlatform}
-              className="p-1.5 sm:px-3 sm:py-2 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs sm:text-sm font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center gap-1 sm:gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+              className="p-1.5 sm:p-2 xl:px-2.5 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
               title={tr('تحديث المنصة ومزامنة أحدث السجلات', 'Sync & Refresh Platform')}
               aria-label={tr('تحديث المنصة', 'Refresh')}
             >
               <RefreshCw className={`w-4 h-4 text-amber-500 shrink-0 ${isRefreshingPlatform ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{tr('تحديث المنصة', 'Refresh')}</span>
+              <span className="hidden xl:inline">{tr('تحديث', 'Refresh')}</span>
             </button>
 
             {/* Install Button */}
             <button
               id="btn-install-pwa-header"
               onClick={handleTriggerInstall}
-              className="hidden md:inline-flex px-3 py-2 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs sm:text-sm font-bold hover:bg-amber-500/15 bg-amber-500/10 text-amber-600 dark:text-amber-400 items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+              className="hidden md:inline-flex p-2 xl:px-2.5 border border-amber-500/30 dark:border-amber-500/40 rounded-xl text-xs font-bold hover:bg-amber-500/15 bg-amber-500/10 text-amber-600 dark:text-amber-400 items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
               title={tr('تثبيت التطبيق مباشرة على الهاتف أو سطح المكتب', 'Install App on Phone or Desktop')}
+              aria-label={tr('تثبيت', 'Install')}
             >
-              <Download className="w-4 h-4 text-amber-500" />
-              <span>{tr('تثبيت', 'Install')}</span>
+              <Download className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="hidden xl:inline">{tr('تثبيت', 'Install')}</span>
             </button>
 
             {/* Theme Toggle */}
             <button
-              onClick={
-                toggleTheme
-              }
+              onClick={toggleTheme}
               className="p-1.5 sm:p-2 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs transition cursor-pointer shrink-0"
               title={
                 theme === 'dark'
@@ -3015,103 +3145,88 @@ export default function App() {
               }
               aria-label={tr('تغيير المظهر', 'Toggle Theme')}
             >
-              {theme ===
-              'dark' ? (
+              {theme === 'dark' ? (
                 <Sun className="w-4 h-4" />
               ) : (
                 <Moon className="w-4 h-4 text-slate-700" />
               )}
             </button>
 
-            {/* Mobile Quick Search Button */}
+            {/* Quick Search Icon (mobile/tablet/laptop) */}
             <button
               onClick={() => setIsSearchModalOpen(true)}
-              className="sm:hidden p-1.5 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs transition cursor-pointer shrink-0"
-              title={tr('بحث سريع', 'Quick Search')}
+              className="xl:hidden p-1.5 sm:p-2 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs transition cursor-pointer shrink-0"
+              title={tr('بحث سريع (⌘K)', 'Quick Search (⌘K)')}
               aria-label={tr('بحث سريع', 'Quick Search')}
             >
               <Search className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             </button>
 
-            {/* Search Bar on Tablet/Desktop */}
+            {/* Search Bar on Wide Desktop */}
             <div
-              onClick={() =>
-                setIsSearchModalOpen(
-                  true
-                )
-              }
-              className="hidden sm:flex items-center bg-slate-100 dark:bg-slate-800/80 px-3.5 py-1.5 sm:py-2 rounded-full w-36 md:w-44 lg:w-56 border border-transparent hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer transition-colors shrink-0 gap-2"
+              onClick={() => setIsSearchModalOpen(true)}
+              className="hidden xl:flex items-center bg-slate-100 dark:bg-slate-800/80 px-3 py-1.5 rounded-full w-40 2xl:w-52 border border-transparent hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer transition-colors shrink-0 gap-1.5"
             >
-              <Search className="w-4 h-4 text-slate-400 shrink-0" />
-
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="text-xs text-slate-400 dark:text-slate-400 flex-1 truncate">
                 {tr('بحث بالاسم أو ID...', 'Search name or ID...')}
               </span>
-
-              <kbd className="hidden lg:inline font-mono text-[10px] bg-white dark:bg-slate-700 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 text-slate-400">
+              <kbd className="hidden 2xl:inline font-mono text-[10px] bg-white dark:bg-slate-700 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 text-slate-400">
                 ⌘K
               </kbd>
             </div>
 
-            {/* Excel (Desktop) */}
+            {/* Excel */}
             <button
-              onClick={
-                handleExportAllExcel
-              }
-              className="hidden md:inline-flex px-3 py-2 border border-slate-200 dark:border-slate-800 rounded-xl text-xs sm:text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs text-slate-700 dark:text-slate-200 items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              onClick={handleExportAllExcel}
+              className="hidden md:inline-flex p-2 xl:px-2.5 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 bg-white dark:bg-slate-900 shadow-xs text-slate-700 dark:text-slate-200 items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               title={tr('تصدير جميع البيانات إلى Excel', 'Export all data to Excel')}
+              aria-label="Excel"
             >
-              <FileDown className="w-4 h-4 text-amber-500" />
-
-              <span>
-                Excel
-              </span>
+              <FileDown className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="hidden xl:inline">Excel</span>
             </button>
 
             {/* User */}
             {currentUser && (
-              <div className="flex items-center gap-1 sm:gap-2 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 p-0.5 sm:py-1.5 sm:px-2.5 rounded-xl text-xs shrink-0">
-
-                {currentUser.photoURL ? (
-                  <img
-                    src={
-                      currentUser.photoURL
-                    }
-                    alt=""
-                    className="hidden sm:block w-5 h-5 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="hidden sm:flex w-5 h-5 rounded-full bg-amber-600 text-white items-center justify-center text-[10px] font-bold shrink-0">
-                    {currentUser
-                      .displayName?.[0] ||
-                      currentUser
-                        .email?.[0] ||
-                        'M'}
-                  </div>
-                )}
-
-                <span
-                  className="font-medium text-amber-950 dark:text-amber-200 hidden md:inline truncate max-w-[110px]"
-                  title={
-                    currentUser.email ||
-                    ''
-                  }
+              <div className="flex items-center gap-1 sm:gap-1.5 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 p-0.5 sm:p-1 rounded-xl text-xs shrink-0">
+                <button
+                  id="btn-header-profile"
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  className="flex items-center gap-1.5 rounded-lg px-1 py-0.5 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors cursor-pointer shrink-0"
+                  title={tr('تعديل الملف الشخصي واللوجو', 'Edit Profile & Logo')}
                 >
-                  {currentUser.displayName ||
-                    currentUser.email}
-                </span>
+                  {currentUser.photoURL ? (
+                    <img
+                      src={currentUser.photoURL}
+                      alt=""
+                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-amber-400/50"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-6 h-6 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+                      {currentUser.displayName?.[0] || currentUser.email?.[0] || 'R'}
+                    </div>
+                  )}
+
+                  <span
+                    className="font-medium text-amber-950 dark:text-amber-200 hidden lg:inline truncate max-w-[95px]"
+                    title={currentUser.email || ''}
+                  >
+                    {currentUser.displayName || currentUser.email}
+                  </span>
+                </button>
 
                 <button
                   id="btn-header-logout"
-                  onClick={
-                    requestGoogleLogout
-                  }
-                  className="p-1.5 sm:px-2 sm:py-1 text-rose-600 dark:text-rose-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/40 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0 text-xs font-bold active:scale-95 shadow-xs"
+                  onClick={requestGoogleLogout}
+                  className="p-1.5 2xl:px-2 2xl:py-1 text-rose-600 dark:text-rose-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/40 rounded-lg transition-all flex items-center gap-1 cursor-pointer shrink-0 text-xs font-bold active:scale-95 shadow-xs whitespace-nowrap"
                   title={tr('تسجيل الخروج من الحساب', 'Sign Out')}
                   aria-label={tr('تسجيل الخروج', 'Sign Out')}
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{tr('تسجيل الخروج', 'Sign Out')}</span>
+                  <span className="hidden 2xl:inline">{tr('خروج', 'Sign Out')}</span>
                 </button>
               </div>
             )}
@@ -3132,19 +3247,19 @@ export default function App() {
             <div className="pb-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
               <div className="w-12 h-12 rounded-2xl p-0.5 bg-gradient-to-br from-amber-400 via-orange-500 to-amber-600 shadow-md shadow-amber-500/20 shrink-0 overflow-hidden">
                 <img
-                  src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
-                  alt="Mr Mohammed Hesham"
+                  src={activeBrandLogo}
+                  alt={activeDisplayName || 'Records'}
                   className="w-full h-full object-cover rounded-[14px]"
                   referrerPolicy="no-referrer"
                 />
               </div>
 
-              <div>
-                <div className="text-amber-500 font-extrabold text-sm leading-snug font-sans tracking-wide">
-                  Mr. Mohamed Hesham
+              <div className="min-w-0">
+                <div className="text-amber-500 font-extrabold text-sm leading-snug font-sans tracking-wide truncate">
+                  Records
                 </div>
 
-                <p className="text-[11px] text-slate-400 dark:text-slate-400 font-sans">
+                <p className="text-[11px] text-slate-400 dark:text-slate-400 font-sans truncate">
                   Academic Records & Management
                 </p>
               </div>
@@ -3244,10 +3359,21 @@ export default function App() {
             </nav>
 
             <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl flex items-center gap-3 border border-slate-100 dark:border-slate-750">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!wsState.isImpersonating) {
+                    setIsProfileModalOpen(true);
+                  }
+                }}
+                className={`w-full text-start bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl flex items-center gap-3 border border-slate-100 dark:border-slate-750 transition-colors ${
+                  !wsState.isImpersonating ? 'hover:border-amber-400/50 hover:bg-amber-50/40 dark:hover:bg-amber-950/20 cursor-pointer' : 'cursor-default'
+                }`}
+                title={!wsState.isImpersonating ? tr('تعديل الملف الشخصي واللوجو', 'Edit Profile & Logo') : undefined}
+              >
                 <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 border border-amber-400/40">
                   <img
-                    src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
+                    src={activeBrandLogo}
                     alt=""
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
@@ -3256,17 +3382,18 @@ export default function App() {
 
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold truncate text-slate-900 dark:text-white">
-                    {
-                      settings.teacherName
-                    }
+                    {activeDisplayName || tr('مدرس', 'Teacher')}
                   </p>
 
-                  <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-                    {tr('مدرس', 'Teacher of')}{' '}
-                    {translateSubject(settings.defaultSubject, lang)}
+                  <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium truncate">
+                    {wsState.ownerSubject || translateSubject(settings.defaultSubject, lang)}
                   </p>
                 </div>
-              </div>
+
+                {!wsState.isImpersonating && (
+                  <Pencil className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                )}
+              </button>
 
               <button
                 id="btn-sidebar-logout"
@@ -3300,15 +3427,16 @@ export default function App() {
             >
               <div>
                 <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 mb-4">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <img
-                      src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
+                      src={activeBrandLogo}
                       alt=""
-                      className="w-8 h-8 rounded-lg object-cover"
+                      className="w-8 h-8 rounded-lg object-cover shrink-0"
+                      referrerPolicy="no-referrer"
                     />
 
-                    <span className="font-extrabold text-sm text-amber-500 font-sans tracking-wide">
-                      Mr. Mohamed Hesham
+                    <span className="font-extrabold text-sm text-amber-500 font-sans tracking-wide truncate">
+                      Records
                     </span>
                   </div>
 
@@ -3443,6 +3571,64 @@ export default function App() {
 
         {/* Content */}
         <main className="flex-1 min-w-0 pb-20 lg:pb-6 space-y-4">
+          {/* Workspace Impersonation / Read-Only Banner */}
+          {wsState.isImpersonating && (
+            <div
+              className={`px-4 py-3 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-3 ${
+                wsState.readOnly
+                  ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-100'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={activeBrandLogo}
+                  alt=""
+                  className="w-9 h-9 rounded-xl object-cover border border-white/60 dark:border-slate-700 shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black truncate">
+                      {wsState.ownerName || wsState.ownerEmail}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        wsState.readOnly
+                          ? 'bg-sky-200/80 dark:bg-sky-900 text-sky-900 dark:text-sky-200'
+                          : 'bg-amber-200/80 dark:bg-amber-900 text-amber-950 dark:text-amber-200'
+                      }`}
+                    >
+                      {wsState.readOnly ? (
+                        <>
+                          <Eye className="w-3 h-3" />
+                          {tr('وضع الاطلاع فقط — مشرف', 'Read-Only — Admin')}
+                        </>
+                      ) : (
+                        <>
+                          <Shield className="w-3 h-3" />
+                          {tr('تعديل كامل — سوبر أدمن', 'Full Edit — Super Admin')}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-mono opacity-80 truncate" dir="ltr">
+                    {wsState.ownerEmail}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleReturnToMyWorkspace}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold transition cursor-pointer shrink-0"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>{tr('العودة إلى صفحتي', 'Return to My Workspace')}</span>
+              </button>
+            </div>
+          )}
+
           {/* Global Activity Persistence & Start Fresh Bar */}
           {!lastActivityBannerDismissed && (currentView !== 'dashboard' || getLastActivity()) && (
             <div className="bg-white dark:bg-slate-900 px-4 py-2.5 rounded-2xl border border-amber-500/30 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -3789,6 +3975,53 @@ export default function App() {
             />
           )}
 
+          {currentView === 'admin-panel' && (isSuperAdmin || isAdminRole) && (
+            <AdminPanelView
+              viewerRole={activeRole}
+              activeWorkspaceEmail={wsState.ownerEmail}
+              currentUserEmail={currentUser.email}
+              currentUserName={currentUser.displayName || settings.teacherName || ''}
+              currentUserPhotoURL={currentUser.photoURL || settings.customLogoUrl || ''}
+              currentUserSubject={currentUser.subject || settings.defaultSubject || ''}
+              onOpenWorkspace={handleOpenTeacherWorkspace}
+              onProfileSaved={(updated) => {
+                const nextUser: VerifiedTeacherUser = {
+                  ...currentUser,
+                  displayName: updated.displayName,
+                  photoURL: updated.photoURL,
+                  subject: updated.subject,
+                };
+                saveTeacherSession(nextUser);
+                setCurrentUser(nextUser);
+                setSettings((prev) => ({
+                  ...prev,
+                  teacherName: updated.displayName,
+                  customLogoUrl: updated.photoURL,
+                  ...(updated.subject ? { defaultSubject: updated.subject } : {}),
+                }));
+                addToast(
+                  tr('تم حفظ بيانات الملف الشخصي واللوجو بنجاح', 'Profile & logo updated successfully'),
+                  'success'
+                );
+              }}
+              onNavigateToSettings={() => navigateTo('settings')}
+              onOpenOwnWorkspace={() => {
+                if (currentUser) {
+                  setActiveWorkspace({
+                    ownerEmail: currentUser.email,
+                    ownerName: currentUser.displayName,
+                    ownerPhotoURL: currentUser.photoURL || '',
+                    ownerSubject: currentUser.subject || '',
+                    readOnly: false,
+                    isImpersonating: false,
+                  });
+                }
+                navigateTo('dashboard');
+              }}
+              onNotify={(message, type) => addToast(message, type || 'info')}
+            />
+          )}
+
           {currentView ===
             'settings' && (
             <SettingsView
@@ -4046,6 +4279,38 @@ export default function App() {
         }
       />
 
+      {currentUser && (
+        <ProfileModal
+          isOpen={isProfileModalOpen}
+          onClose={() => setIsProfileModalOpen(false)}
+          email={currentUser.email}
+          role={activeRole}
+          initialDisplayName={currentUser.displayName || settings.teacherName || ''}
+          initialPhotoURL={currentUser.photoURL || settings.customLogoUrl || ''}
+          initialSubject={currentUser.subject || settings.defaultSubject || ''}
+          onProfileSaved={(updated) => {
+            const nextUser: VerifiedTeacherUser = {
+              ...currentUser,
+              displayName: updated.displayName,
+              photoURL: updated.photoURL,
+              subject: updated.subject,
+            };
+            saveTeacherSession(nextUser);
+            setCurrentUser(nextUser);
+            setSettings((prev) => ({
+              ...prev,
+              teacherName: updated.displayName,
+              customLogoUrl: updated.photoURL,
+              ...(updated.subject ? { defaultSubject: updated.subject } : {}),
+            }));
+            addToast(
+              tr('تم حفظ بيانات الملف الشخصي واللوجو بنجاح', 'Profile & logo updated successfully'),
+              'success'
+            );
+          }}
+        />
+      )}
+
       {/* Floating Quick Install Button */}
       {!isAppInstalled && (
         <button
@@ -4086,6 +4351,15 @@ export default function App() {
             icon: Kanban,
             badge: activeTasksCount || undefined,
           },
+          ...(isSuperAdmin || isAdminRole
+            ? [
+                {
+                  id: 'admin-panel',
+                  label: isSuperAdmin ? tr('الإدارة', 'Admin') : tr('المدرسون', 'Teachers'),
+                  icon: Shield,
+                },
+              ]
+            : []),
           { id: 'settings', label: tr('الإعدادات', 'Settings'), icon: SettingsIcon },
         ].map((item) => {
           const Icon = item.icon;

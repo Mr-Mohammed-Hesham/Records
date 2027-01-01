@@ -273,6 +273,36 @@
         "questionsCount": { "type": "number" },
         "generationMode": { "type": "string" }
       }
+    },
+    "allowedUsers": {
+      "title": "Allowed Platform Users (قائمة المصرح لهم)",
+      "description": "Allowlist of approved teachers and view-only admins managed exclusively by Super Admin. Super Admin is never stored or listed here.",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "subject": { "type": "string" },
+        "role": { "type": "string", "enum": ["teacher", "admin"] },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "uid": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "lastLoginAt": { "type": "string" }
+      }
+    },
+    "activityLogs": {
+      "title": "Teacher & Admin Activity Logs (سجل نشاط المدرسين والمشرفين)",
+      "description": "Audit logs visible exclusively to Super Admin. Super Admin's own actions are never recorded.",
+      "properties": {
+        "actorEmail": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["teacher", "admin"] },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "targetWorkspace": { "type": "string" },
+        "timestamp": { "type": "string" }
+      }
     }
   }
 }

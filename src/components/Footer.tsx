@@ -13,7 +13,7 @@ export const Footer: React.FC = () => {
           <div className="relative shrink-0">
             <img
               src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
-              alt="Mr. Mohamed Hesham"
+              alt="Records"
               className="w-10 h-10 rounded-xl object-cover border border-amber-500/40 shadow-sm"
             />
           </div>
@@ -21,17 +21,17 @@ export const Footer: React.FC = () => {
           <div className="text-start">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-black text-slate-900 dark:text-white tracking-wide font-sans">
-                Mr. Mohamed Hesham
+                Records
               </span>
               <span className="text-slate-400" aria-hidden="true">·</span>
               <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                {tr('المنصة الرسمية', 'Official Platform')}
+                {tr('المنصة الأكاديمية', 'Academic Platform')}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               {tr(
-                'منصة إدارة السجلات الأكاديمية والامتحانات الرسمية',
-                'Academic Records, Structures & Exam Management Portal'
+                'منصة إدارة السجلات الأكاديمية والامتحانات المستقلة لكل مدرس',
+                'Isolated Academic Records, Structures & Exam Management Portal'
               )}
             </p>
           </div>
@@ -42,9 +42,9 @@ export const Footer: React.FC = () => {
           <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 font-mono tracking-tight">
             <Award className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span>
-              Designed &amp; Developed for{' '}
+              {tr('منصة', 'Powered by')}{' '}
               <span className="text-amber-600 dark:text-amber-400 font-bold">
-                Mr. Mohamed Hesham
+                Records
               </span>
             </span>
           </p>
@@ -54,7 +54,7 @@ export const Footer: React.FC = () => {
               {tr('بوابة أكاديمية موثقة', 'Verified Academic Portal')}
             </span>
             <span>•</span>
-            <span>&copy; {new Date().getFullYear()} Mr. Mohamed Hesham. All rights reserved.</span>
+            <span>&copy; {new Date().getFullYear()} Records. All rights reserved.</span>
           </div>
         </div>
       </div>

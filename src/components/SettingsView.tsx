@@ -844,12 +844,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="font-mono font-bold text-slate-900 dark:text-white text-sm truncate max-w-full"
               dir="ltr"
             >
-              {currentUser?.email || 'mr.mohamed.hesham93@gmail.com'}
+              {currentUser?.email || '—'}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
               {tr(
-                'تسجيل الدخول مقتصر على حسابات الأستاذ محمد هشام الرسمية المعتمدة فقط.',
-                'Access is restricted to Mr. Mohamed Hesham authorized accounts.'
+                'تسجيل الدخول مقتصر على حسابات Google المصرح لها في منصة Records فقط، وبياناتك معزولة تماماً في صفحتك الخاصة.',
+                'Access is restricted to approved Google accounts on Records, and your data is strictly isolated in your own workspace.'
               )}
             </div>
           </div>

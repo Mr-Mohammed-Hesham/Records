@@ -576,3 +576,33 @@ export interface LessonVideoProject {
   updatedAt?: string;
 }
 
+/* =========================================================
+   MULTI-TENANT PLATFORM ACCESS & ACTIVITY LOGS
+   ========================================================= */
+
+export type PlatformRole = 'super_admin' | 'admin' | 'teacher';
+
+export interface AllowedUserRecord {
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  subject?: string;
+  role: 'teacher' | 'admin';
+  active: boolean;
+  notes?: string;
+  uid?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  actorEmail: string;
+  actorName: string;
+  actorRole: 'teacher' | 'admin';
+  action: string;
+  details: string;
+  targetWorkspace?: string;
+  timestamp: string;
+}

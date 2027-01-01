@@ -1,80 +1,223 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Students - الطلاب
-    match /students/{studentId} {
-      allow read, write: if true;
-    }
-
-    // Exams - الاختبارات
-    match /exams/{examId} {
-      allow read, write: if true;
-    }
-
-    // Results - النتائج والدرجات
-    match /results/{resultId} {
-      allow read, write: if true;
-    }
-
-    // Teacher Settings - إعدادات المعلم
-    match /settings/{settingId} {
-      allow read, write: if true;
-    }
-
-    // Structures - الهياكل
-    match /structures/{structureId} {
-      allow read, write: if true;
-    }
-
-    // Student Structure Progress - سجل حل الطلاب للهياكل
-    match /structureProgress/{progressId} {
-      allow read, write: if true;
-    }
-
-    // Overtime & Financial Entries - سجلات الأوفر تايم والمالية
-    match /overtimeEntries/{entryId} {
-      allow read, write: if true;
-    }
-
-    match /overtimeMonthlyConfigs/{configId} {
-      allow read, write: if true;
-    }
-
-    // Teacher Workspace Tasks & Notes - لوحة مهام وملاحظات المستر
-    match /teacherTasks/{taskId} {
-      allow read, write: if true;
-    }
-
-    match /teacherNotes/{noteId} {
-      allow read, write: if true;
-    }
-
-    // Lesson Summaries PDF Studio - ملخصات الدروس PDF
-    match /lessonSummaries/{summaryId} {
-      allow read, write: if true;
-    }
-
-    // Lesson Explainer Motion Videos - مشاريع فيديو الشرح التفاعلي
-    match /lessonVideos/{videoId} {
-      allow read, write: if true;
-    }
-
-    // Generated Interactive Exams (Hesham Exam Studio) - الامتحانات التفاعلية المولدة
-    match /generatedExams/{examId} {
-      allow read, write: if true;
-    }
-
-    // Connection Test
-    match /test/{testId} {
-      allow read, write: if true;
-    }
-
-    // Global match to prevent any permission errors on subcollections or queries
+    // Global default-deny safety net
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // ---- Identity & Role Helpers ----
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function superAdminEmails() {
+      return [
+        'mr.mohamed.hesham93@gmail.com',
+        'mohammedhesham872@gmail.com'
+      ];
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (myEmail() in superAdminEmails());
+    }
+
+    function myUserDoc() {
+      return get(/databases/$(database)/documents/allowedUsers/$(myEmail()));
+    }
+
+    function isApprovedActiveUser() {
+      return isSignedIn()
+        && !(myEmail() in superAdminEmails())
+        && exists(/databases/$(database)/documents/allowedUsers/$(myEmail()))
+        && myUserDoc().data.active == true;
+    }
+
+    function isApprovedAdmin() {
+      return isApprovedActiveUser()
+        && myUserDoc().data.role == 'admin';
+    }
+
+    function isTeacherAccount(targetEmail) {
+      return !(targetEmail in superAdminEmails())
+        && exists(/databases/$(database)/documents/allowedUsers/$(targetEmail))
+        && get(/databases/$(database)/documents/allowedUsers/$(targetEmail)).data.role == 'teacher';
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 160
+        && emailId == emailId.lower();
+    }
+
+    function isValidAllowedUserCreate(emailId) {
+      let d = request.resource.data;
+      return isValidEmailDocId(emailId)
+        && !(emailId in superAdminEmails())
+        && d.keys().hasAll(['email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['email', 'displayName', 'photoURL', 'subject', 'role', 'active', 'notes', 'uid', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && d.email is string && d.email == emailId
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && d.role in ['teacher', 'admin']
+        && d.active is bool
+        && (!('photoURL' in d) || (d.photoURL is string && d.photoURL.size() <= 200000))
+        && (!('subject' in d) || (d.subject is string && d.subject.size() <= 120))
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidAllowedUserUpdate(emailId) {
+      let d = request.resource.data;
+      return isValidEmailDocId(emailId)
+        && !(emailId in superAdminEmails())
+        && d.keys().hasOnly(['email', 'displayName', 'photoURL', 'subject', 'role', 'active', 'notes', 'uid', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && d.email == resource.data.email
+        && d.role in ['teacher', 'admin']
+        && d.active is bool
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && (!('photoURL' in d) || (d.photoURL is string && d.photoURL.size() <= 200000))
+        && (!('subject' in d) || (d.subject is string && d.subject.size() <= 120))
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+        && (!('uid' in d) || (d.uid is string && d.uid.size() <= 128))
+        && (!('lastLoginAt' in d) || (d.lastLoginAt is string && d.lastLoginAt.size() <= 40))
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidWorkspaceCollection(colName) {
+      return colName in [
+        'students',
+        'exams',
+        'results',
+        'settings',
+        'structures',
+        'structureProgress',
+        'overtimeEntries',
+        'overtimeMonthlyConfigs',
+        'teacherTasks',
+        'teacherNotes',
+        'lessonSummaries',
+        'lessonVideos',
+        'generatedExams'
+      ];
+    }
+
+    function isValidActivityLogCreate() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['actorEmail', 'actorName', 'actorRole', 'action', 'details', 'timestamp'])
+        && d.keys().hasOnly(['actorEmail', 'actorName', 'actorRole', 'action', 'details', 'targetWorkspace', 'timestamp'])
+        && d.actorEmail is string && d.actorEmail == myEmail() && !(d.actorEmail in superAdminEmails())
+        && d.actorName is string && d.actorName.size() <= 120
+        && d.actorRole in ['teacher', 'admin']
+        && d.action is string && d.action.size() >= 1 && d.action.size() <= 100
+        && d.details is string && d.details.size() <= 500
+        && (!('targetWorkspace' in d) || (d.targetWorkspace is string && d.targetWorkspace.size() <= 160 && !(d.targetWorkspace in superAdminEmails())))
+        && d.timestamp is string && d.timestamp.size() <= 40;
+    }
+
+    // ---- Connection Health Check ----
+    match /test/{testId} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if isSuperAdmin();
+    }
+
+    // ---- Allowlist Directory (Super Admins are NEVER stored or exposed here) ----
+    match /allowedUsers/{userEmail} {
+      allow get: if isSuperAdmin()
+        || (isSignedIn() && !(userEmail in superAdminEmails()) && myEmail() == userEmail)
+        || (isApprovedAdmin() && !(userEmail in superAdminEmails()) && resource.data.role == 'teacher');
+
+      allow list: if isSuperAdmin()
+        || (isApprovedAdmin() && resource.data.role == 'teacher');
+
+      allow create: if isSuperAdmin() && isValidAllowedUserCreate(userEmail);
+
+      allow update: if isValidAllowedUserUpdate(userEmail) && (
+        isSuperAdmin()
+        || (
+          isSignedIn()
+          && myEmail() == userEmail
+          && resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['displayName', 'photoURL', 'subject', 'lastLoginAt', 'uid', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isSuperAdmin() && !(userEmail in superAdminEmails());
+    }
+
+    // ---- Activity Logs (Teachers & Admins ONLY; Super Admins are NEVER logged; only Super Admins read) ----
+    match /activityLogs/{logId} {
+      allow create: if isApprovedActiveUser() && isValidActivityLogCreate();
+      allow get, list, update, delete: if isSuperAdmin();
+    }
+
+    // ---- Isolated Teacher & Admin Workspaces ----
+    match /workspaces/{workspaceEmail}/{colName}/{docId} {
+      allow read: if isValidWorkspaceCollection(colName)
+        && !(workspaceEmail in superAdminEmails())
+        && (
+          isSuperAdmin()
+          || (isApprovedActiveUser() && myEmail() == workspaceEmail)
+          || (isApprovedAdmin() && isTeacherAccount(workspaceEmail))
+        );
+
+      allow write: if isValidWorkspaceCollection(colName)
+        && !(workspaceEmail in superAdminEmails())
+        && (
+          isSuperAdmin()
+          || (isApprovedActiveUser() && myEmail() == workspaceEmail)
+        );
+    }
+
+    // ---- Super Admin Private Root Collections (100% invisible & inaccessible to all other users) ----
+    match /students/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /exams/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /results/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /settings/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /structures/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /structureProgress/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /overtimeEntries/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /overtimeMonthlyConfigs/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /teacherTasks/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /teacherNotes/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /lessonSummaries/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /lessonVideos/{docId} {
+      allow read, write: if isSuperAdmin();
+    }
+    match /generatedExams/{docId} {
+      allow read, write: if isSuperAdmin();
     }
   }
 }
-

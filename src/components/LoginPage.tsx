@@ -10,18 +10,14 @@ import {
   signInWithGoogle,
   signOutTeacher,
   clearTeacherSession,
-  saveTeacherSession,
   isAllowedEmail,
-  ALLOWED_ADMIN_EMAILS,
+  type VerifiedTeacherUser,
 } from '../services/firebase';
-import type { User } from 'firebase/auth';
 import { LanguageSwitcher, useLanguage } from '../utils/i18n';
 
-export const OFFICIAL_EMAILS = ALLOWED_ADMIN_EMAILS;
-
 interface LoginPageProps {
-  currentUser: User | any | null;
-  onAuthorizedLogin: (user?: User | any) => void;
+  currentUser: VerifiedTeacherUser | any | null;
+  onAuthorizedLogin: (user?: VerifiedTeacherUser | any) => void;
   onSignOut?: () => void;
 }
 
@@ -60,14 +56,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <span className="font-mono text-amber-300 font-semibold" dir="ltr">
               {currentUser.email || tr('غير معروف', 'Unknown')}
             </span>{' '}
-            {tr('غير مسجل ضمن الحسابات المعتمدة.', 'is not authorized for this portal.')}
+            {tr('غير مضاف ضمن قائمة المدرسين المصرح لهم.', 'is not approved to access Records.')}
           </p>
           <div className="p-3.5 bg-slate-800/80 rounded-2xl text-xs text-slate-300 mb-6 border border-slate-700/60 leading-relaxed">
-            {tr('المنصة مخصصة حصرياً للأستاذ', 'This platform is exclusively for')}{' '}
-            <strong className="text-amber-400 font-bold">
-              {tr('محمد هشام', 'Mr. Mohamed Hesham')}
-            </strong>{' '}
-            {tr('عبر حساب Google الرسمي المعتمد.', 'via official Google SSO.')}
+            {tr(
+              'الدخول إلى Records متاح فقط للحسابات المفعّلة من قِبل إدارة المنصة عبر Google.',
+              'Access to Records is restricted to approved Google accounts only.'
+            )}
           </div>
           <button
             onClick={async () => {
@@ -80,7 +75,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           >
             <LogOut className="w-4 h-4" />
             <span>
-              {tr('تسجيل الخروج والتبديل إلى الحساب الرسمي', 'Sign Out & Switch Account')}
+              {tr('تسجيل الخروج والتبديل إلى حساب آخر', 'Sign Out & Switch Account')}
             </span>
           </button>
         </div>
@@ -92,17 +87,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const user = await signInWithGoogle();
-      if (user && isEmailAllowed(user.email)) {
-        saveTeacherSession(user);
-        onAuthorizedLogin(user);
+      const verifiedUser = await signInWithGoogle();
+      if (verifiedUser && verifiedUser.isVerifiedTeacher) {
+        onAuthorizedLogin(verifiedUser);
       } else {
         clearTeacherSession();
         await signOutTeacher();
         setError(
           tr(
-            `عذراً، البريد (${user?.email || 'المحدد'}) غير مصرح له بالدخول. يرجى اختيار حساب الأستاذ محمد هشام الرسمي.`,
-            `Sorry, (${user?.email || 'this email'}) is not authorized. Please choose Mr. Mohamed Hesham's official account.`
+            'هذا الحساب غير مصرح له بالدخول إلى منصة Records.',
+            'This account is not authorized to access Records.'
           )
         );
       }
@@ -153,12 +147,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         {/* Card */}
         <div className="bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/80">
           <div className="text-center mb-6">
-            {/* Teacher Portrait & Glow */}
+            {/* Platform Logo & Glow */}
             <div className="relative inline-block mb-4">
               <div className="absolute -inset-1.5 bg-gradient-to-tr from-amber-500 to-orange-500 rounded-full blur-md opacity-70" />
               <img
                 src={`${import.meta.env.BASE_URL}teacher-logo.jpg`}
-                alt="Mr Mohamed Hesham"
+                alt="Records"
                 className="relative w-24 h-24 rounded-full object-cover border-2 border-amber-400 shadow-xl"
               />
               <div className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow font-bold text-xs">
@@ -166,13 +160,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </div>
             </div>
 
-            <h1 className="text-2xl font-black text-white tracking-tight">
-              {tr('منصة Mr. Mohamed Hesham', 'Mr. Mohamed Hesham Portal')}
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+              Records
             </h1>
             <p className="text-xs text-amber-300/90 font-medium mt-1">
               {tr(
-                'سجلات الطلاب والامتحانات والنتائج الأكاديمية',
-                'Academic Student Records, Exams & Analytics'
+                'مساحة مستقلة لكل مدرس لإدارة الطلاب والامتحانات والملخصات',
+                'A private workspace for every teacher to manage students, exams & notes'
               )}
             </p>
           </div>
@@ -205,8 +199,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             )}
             <span className="text-sm sm:text-base">
               {loading
-                ? tr('جاري التحقق عبر Google...', 'Verifying with Google...')
-                : tr('تسجيل الدخول بحساب Google المعتمد', 'Sign In with Official Google Account')}
+                ? tr('جاري التحقق من الصلاحية عبر Google...', 'Verifying access with Google...')
+                : tr('تسجيل الدخول بحساب Google المفعّل', 'Sign In with Approved Google Account')}
             </span>
           </button>
 
@@ -216,8 +210,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {tr(
-                  'تسجيل دخول رسمي ومحمي للأستاذ محمد هشام',
-                  'Official Protected Login for Mr. Mohamed Hesham'
+                  'دخول محمي ومقتصر على الحسابات المضافة من إدارة المنصة',
+                  'Protected access for approved accounts only'
                 )}
               </span>
             </div>

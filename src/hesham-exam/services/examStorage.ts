@@ -11,7 +11,8 @@ import {
   Unsubscribe,
 } from "firebase/firestore";
 import { User } from "firebase/auth";
-import { auth, db, handleFirestoreError, OperationType } from "../config/firebase";
+import { auth, handleFirestoreError, OperationType } from "../config/firebase";
+import { wsCol, wsDoc, wsCacheKey, assertWorkspaceWritable } from "../../services/firebase";
 import { ExamGenerationResult, GenerationHistoryItem } from "../types";
 
 export interface FirestoreExamDoc {
@@ -33,13 +34,17 @@ export interface FirestoreExamDoc {
 const EXAMS_COLLECTION = "generatedExams";
 const LOCAL_STORAGE_EXAMS_KEY = "hesham_exam_local_exams_cache_v1";
 
+function getScopedExamsKey(): string {
+  return wsCacheKey(LOCAL_STORAGE_EXAMS_KEY);
+}
+
 /**
  * Retrieves cached exams from localStorage for instant offline access.
  */
 export function getLocalSavedExams(): GenerationHistoryItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_EXAMS_KEY);
+    const raw = localStorage.getItem(getScopedExamsKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -58,7 +63,7 @@ export function saveExamToLocalCache(item: GenerationHistoryItem): void {
     const current = getLocalSavedExams();
     const filtered = current.filter((x) => x.id !== item.id);
     const updated = [item, ...filtered].slice(0, 100); // keep up to 100 exams locally
-    localStorage.setItem(LOCAL_STORAGE_EXAMS_KEY, JSON.stringify(updated));
+    localStorage.setItem(getScopedExamsKey(), JSON.stringify(updated));
   } catch (e) {
     console.warn("Failed saving exam to local cache:", e);
   }
@@ -72,7 +77,7 @@ export function deleteExamFromLocalCache(examId: string): void {
   try {
     const current = getLocalSavedExams();
     const updated = current.filter((x) => x.id !== examId);
-    localStorage.setItem(LOCAL_STORAGE_EXAMS_KEY, JSON.stringify(updated));
+    localStorage.setItem(getScopedExamsKey(), JSON.stringify(updated));
   } catch (e) {
     console.warn("Failed deleting exam from local cache:", e);
   }
@@ -85,6 +90,7 @@ export async function saveExamToFirestore(
   result: ExamGenerationResult,
   user: User
 ): Promise<string> {
+  assertWorkspaceWritable("حفظ امتحان");
   const examId = `exam_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const now = Date.now();
   const isoDate = new Date(now).toISOString();
@@ -109,8 +115,8 @@ export async function saveExamToFirestore(
     return examId;
   }
 
-  // 2. Cloud Firestore sync
-  const examRef = doc(db, EXAMS_COLLECTION, examId);
+  // 2. Cloud Firestore sync (scoped to active workspace)
+  const examRef = wsDoc(EXAMS_COLLECTION, examId);
   const payload: FirestoreExamDoc = {
     id: examId,
     title: result.examTitle || "امتحان إلكتروني جديد",
@@ -162,8 +168,8 @@ export function subscribeToExams(
     onUpdate(localCached);
   }
 
-  // Query recent generated exams ordered by newest first (bounded for quota efficiency)
-  const q = query(collection(db, EXAMS_COLLECTION), orderBy("timestamp", "desc"), limit(100));
+  // Query recent generated exams ordered by newest first (scoped to active workspace)
+  const q = query(wsCol(EXAMS_COLLECTION), orderBy("timestamp", "desc"), limit(100));
 
   return onSnapshot(
     q,
@@ -203,7 +209,7 @@ export function subscribeToExams(
 
       // Keep local cache fresh
       try {
-        localStorage.setItem(LOCAL_STORAGE_EXAMS_KEY, JSON.stringify(merged));
+        localStorage.setItem(getScopedExamsKey(), JSON.stringify(merged));
       } catch (e) {
         // ignore storage errors
       }
@@ -236,11 +242,12 @@ export function subscribeToExams(
  * Deletes an exam from Cloud Firestore and local cache.
  */
 export async function deleteExamFromFirestore(examId: string): Promise<void> {
+  assertWorkspaceWritable("حذف امتحان");
   deleteExamFromLocalCache(examId);
 
   const path = `${EXAMS_COLLECTION}/${examId}`;
   try {
-    await deleteDoc(doc(db, EXAMS_COLLECTION, examId));
+    await deleteDoc(wsDoc(EXAMS_COLLECTION, examId));
   } catch (error: any) {
     const isOffline =
       error?.code === "unavailable" ||
