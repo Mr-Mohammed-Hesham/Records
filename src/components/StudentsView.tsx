@@ -13,6 +13,8 @@ import {
   AlertCircle,
   RotateCcw,
   Award,
+  ArrowUpRight,
+  History,
 } from 'lucide-react';
 import {
   Student,
@@ -40,6 +42,7 @@ import {
   translateSubject,
 } from '../utils/i18n';
 import { StudentAcademicReportModal } from './StudentAcademicReportModal';
+import { PromoteStudentsModal, PromoteTargetPayload } from './PromoteStudentsModal';
 
 interface StudentsViewProps {
   students: Student[];
@@ -53,6 +56,7 @@ interface StudentsViewProps {
   onDeleteStudent: (student: Student) => void;
   onExportAllExcel: () => void;
   onUpdateStudentStatus?: (student: Student, status: StudentEnrollmentStatus, note?: string) => void;
+  onPromoteStudents?: (selectedStudents: Student[], target: PromoteTargetPayload) => Promise<void>;
   initialEnrollmentTab?: 'all' | 'active' | 'completed' | 'inactive';
 }
 
@@ -72,6 +76,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   onDeleteStudent,
   onExportAllExcel,
   onUpdateStudentStatus,
+  onPromoteStudents,
   initialEnrollmentTab,
 }) => {
   const { lang, dir, tr } = useLanguage();
@@ -110,6 +115,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [sortField, setSortField] = useState<SortField>(savedState.sortField);
   const [sortDirection, setSortDirection] = useState<SortDirection>(savedState.sortDirection);
   const [academicModalStudent, setAcademicModalStudent] = useState<Student | null>(null);
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
   const [statusVersion, setStatusVersion] = useState(0);
   const [completedExportCount, setCompletedExportCount] = useState<number>(0);
 
@@ -365,6 +371,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 </span>
               </button>
             </div>
+          )}
+
+          {onPromoteStudents && students.length > 0 && (
+            <button
+              type="button"
+              id="students-promote-bulk-btn"
+              onClick={() => setShowPromoteModal(true)}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 rounded-xl transition-all cursor-pointer shadow-xs"
+              title={tr('ترقية أو نقل الطلاب لفصل أو عام دراسي جديد على نفس ملفاتهم الدائمة', 'Advance students to a new term or academic year on the exact same permanent files')}
+            >
+              <ArrowUpRight className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <span>{tr('ترقية / نقل لفصل جديد', 'Promote / Advance')}</span>
+            </button>
           )}
 
           <button
@@ -727,6 +746,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                             {tr('مسار', 'Track')} {translateTrack(student.track, lang)}
                           </span>
                         )}
+                        {(student.enrollmentHistory?.length || 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                            <History className="w-2.5 h-2.5" />
+                            {tr(
+                              `${(student.enrollmentHistory?.length || 0) + 1} فترات`,
+                              `${(student.enrollmentHistory?.length || 0) + 1} periods`
+                            )}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -968,6 +996,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                                 {translateTerm(student.term, lang)}
                               </span>
                             )}
+                            {student.academicYear && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
+                                {student.academicYear}
+                              </span>
+                            )}
+                            {(student.enrollmentHistory?.length || 0) > 0 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                                title={tr('ملف دائم يضم مراحل/فصول سابقة مؤرشفة', 'Permanent file with archived prior terms/years')}
+                              >
+                                <History className="w-2.5 h-2.5" />
+                                {tr(
+                                  `${(student.enrollmentHistory?.length || 0) + 1} فترات`,
+                                  `${(student.enrollmentHistory?.length || 0) + 1} periods`
+                                )}
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -1085,6 +1130,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             (sp) => sp.studentDocId === academicModalStudent.id
           )}
           onClose={() => setAcademicModalStudent(null)}
+        />
+      )}
+
+      {/* Bulk Promote / Advance Students Modal */}
+      {onPromoteStudents && (
+        <PromoteStudentsModal
+          isOpen={showPromoteModal}
+          onClose={() => setShowPromoteModal(false)}
+          candidates={sortedStudents.map((item) => item.student)}
+          settings={settings}
+          onConfirmPromote={onPromoteStudents}
         />
       )}
     </div>

@@ -1,5 +1,5 @@
 // Progressive Web App Service Worker (Network-first HTML so updates appear immediately)
-const CACHE_NAME = 'records-pwa-v5';
+const CACHE_NAME = 'records-pwa-v6';
 
 const PRECACHE_ASSETS = [
   './favicon.png',

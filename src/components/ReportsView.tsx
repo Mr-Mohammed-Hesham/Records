@@ -59,6 +59,7 @@ import {
   generateCohortReportInsights,
 } from '../utils/academicInsights';
 import { getEffectiveEnrollmentStatus, ENROLLMENT_STATUS_META, ENROLLMENT_STATUS_LIST } from '../utils/studentStatus';
+import { studentBelongsToTerm } from '../utils/studentHistory';
 import {
   StructureStatusFilter,
   getEffectiveStructureStatus,
@@ -217,7 +218,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     } catch {}
   };
 
-  // Selected Term filter (الفصل الدراسي) & File status filter (حالة ملف الطالب)
+  // Selected Academic Year & Term filters (السجل التراكمي الكامل افتراضياً)
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(
+    (savedReportState as any).selectedAcademicYear || 'الكل'
+  );
   const [selectedTerm, setSelectedTerm] = useState<string>(
     savedReportState.selectedTerm || 'الكل'
   );
@@ -294,11 +298,59 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     );
   };
 
-  // 1. فلترة قائمة الطلاب حسب الفصل الدراسي وحالة الملف لمنع ظهور منتهي الملف عند طلب الفعالين فقط
+  const examMap = useMemo(() => new Map(exams.map(e => [e.id, e])), [exams]);
+
+  // Available academic years across students, exams, structures, and history
+  const availableReportYears = useMemo(() => {
+    const yrs = new Set<string>();
+    students.forEach((s) => {
+      if (s.academicYear) yrs.add(s.academicYear);
+      (s.enrollmentHistory || []).forEach((h) => {
+        if (h.academicYear) yrs.add(h.academicYear);
+      });
+    });
+    exams.forEach((e) => {
+      if (e.academicYear) yrs.add(e.academicYear);
+    });
+    structures.forEach((st) => {
+      if (st.academicYear) yrs.add(st.academicYear);
+    });
+    return Array.from(yrs).filter(Boolean).sort().reverse();
+  }, [students, exams, structures]);
+
+  const resultsByStudentMap = useMemo(() => {
+    const map = new Map<string, ExamResult[]>();
+    allResults.forEach((r) => {
+      const list = map.get(r.studentDocId) || [];
+      list.push(r);
+      map.set(r.studentDocId, list);
+    });
+    return map;
+  }, [allResults]);
+
+  const structuresByStudentMap = useMemo(() => {
+    const map = new Map<string, StudentStructureProgress[]>();
+    structureProgress.forEach((sp) => {
+      const list = map.get(sp.studentDocId) || [];
+      list.push(sp);
+      map.set(sp.studentDocId, list);
+    });
+    return map;
+  }, [structureProgress]);
+
+  // 1. فلترة قائمة الطلاب: الملف الدائم يظهر دائماً طالما الطالب مسجل في الفصل/السنة أو له سجل تاريخي أو امتحانات أو هياكل فيه
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
-      // فلترة الترم / الفصل الدراسي
-      if (selectedTerm !== 'الكل' && s.term && s.term !== selectedTerm) return false;
+      if (
+        !studentBelongsToTerm(s, selectedTerm, {
+          studentResults: resultsByStudentMap.get(s.id),
+          examMap,
+          studentStructures: structuresByStudentMap.get(s.id),
+          selectedAcademicYear,
+        })
+      ) {
+        return false;
+      }
       // فلترة حالة الملف
       const effStatus = getEffectiveEnrollmentStatus(s);
       if (selectedEnrollmentStatus === 'exclude_completed') {
@@ -310,13 +362,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       }
       return true;
     });
-  }, [students, selectedTerm, selectedEnrollmentStatus]);
+  }, [
+    students,
+    selectedTerm,
+    selectedAcademicYear,
+    selectedEnrollmentStatus,
+    resultsByStudentMap,
+    examMap,
+    structuresByStudentMap,
+  ]);
 
-  // 2. فلترة الامتحانات حسب الفصل الدراسي
+  // 2. فلترة الامتحانات حسب السنة الدراسية والفصل الدراسي
   const filteredExams = useMemo(() => {
-    if (selectedTerm === 'الكل') return exams;
-    return exams.filter((e) => !e.term || e.term === selectedTerm);
-  }, [exams, selectedTerm]);
+    return exams.filter((e) => {
+      if (selectedAcademicYear !== 'الكل' && e.academicYear && e.academicYear !== selectedAcademicYear) {
+        return false;
+      }
+      if (selectedTerm !== 'الكل' && e.term && e.term !== selectedTerm) {
+        return false;
+      }
+      return true;
+    });
+  }, [exams, selectedTerm, selectedAcademicYear]);
 
   // Ensure valid student/exam selection when data or filters change
   useEffect(() => {
@@ -340,6 +407,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       selectedGrade,
       selectedGroup,
       selectedTerm,
+      selectedAcademicYear,
       selectedEnrollmentStatus,
       compareExamIds,
       startDate,
@@ -349,11 +417,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       tab: 'reports',
       actionLabel: tr('استعراض التقارير الأكاديمية والرسوم البيانية', 'Viewing academic reports & charts'),
     });
-  }, [reportType, selectedStudentId, selectedExamId, selectedGrade, selectedGroup, selectedTerm, selectedEnrollmentStatus, compareExamIds, startDate, endDate, lang]);
+  }, [reportType, selectedStudentId, selectedExamId, selectedGrade, selectedGroup, selectedTerm, selectedAcademicYear, selectedEnrollmentStatus, compareExamIds, startDate, endDate, lang]);
 
   const handleResetReportActivity = () => {
     clearViewState('REPORTS_VIEW');
     setReportType('single_student');
+    setSelectedAcademicYear('الكل');
     setSelectedTerm('الكل');
     setSelectedEnrollmentStatus('exclude_completed');
     setSelectedStudentId(students?.[0]?.id || '');
@@ -367,20 +436,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setSelectedExportStructureIds([]);
   };
 
-  const examMap = useMemo(() => new Map(exams.map(e => [e.id, e])), [exams]);
-
-  // Filtered results based on date range and selected term
+  // Filtered results based on date range, academic year, and selected term
   const dateFilteredResults = useMemo(() => {
     return allResults.filter(r => {
       if (startDate && r.examDate < startDate) return false;
       if (endDate && r.examDate > endDate) return false;
-      if (selectedTerm !== 'الكل') {
+      if (selectedTerm !== 'الكل' || selectedAcademicYear !== 'الكل') {
         const ex = examMap.get(r.examId);
-        if (ex && ex.term && ex.term !== selectedTerm) return false;
+        if (ex) {
+          if (selectedAcademicYear !== 'الكل' && ex.academicYear && ex.academicYear !== selectedAcademicYear) return false;
+          if (selectedTerm !== 'الكل' && ex.term && ex.term !== selectedTerm) return false;
+        }
       }
       return true;
     });
-  }, [allResults, startDate, endDate, selectedTerm, examMap]);
+  }, [allResults, startDate, endDate, selectedTerm, selectedAcademicYear, examMap]);
 
   // Selected student data
   const currentStudent = useMemo(() => {
@@ -678,10 +748,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     if (!currentStudent) return [];
     return structureProgress.filter((rec) => {
       if (rec.studentDocId !== currentStudent.id) return false;
+      if (selectedAcademicYear !== 'الكل' && rec.academicYear && rec.academicYear !== selectedAcademicYear) return false;
       if (selectedTerm !== 'الكل' && rec.term && rec.term !== selectedTerm) return false;
       return true;
     });
-  }, [structureProgress, currentStudent, selectedTerm]);
+  }, [structureProgress, currentStudent, selectedTerm, selectedAcademicYear]);
 
   return (
     <div id="reports-view" dir={dir} className="space-y-6 text-start">
@@ -916,6 +987,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           {/* Top row: Term selector and Student File Status selector */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 text-xs">
             <div className="flex flex-wrap items-center gap-3">
+              {/* Academic Year Filter */}
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-slate-700 dark:text-slate-300">{tr('السنة الدراسية:', 'Academic Year:')}</span>
+                <select
+                  value={selectedAcademicYear}
+                  onChange={(e) => setSelectedAcademicYear(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-slate-900 dark:text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  <option value="الكل">{tr('كافة السنوات (السجل التراكمي)', 'All Years (Lifelong Record)')}</option>
+                  {availableReportYears.map((yr) => (
+                    <option key={yr} value={yr}>{yr}</option>
+                  ))}
+                </select>
+              </div>
+
               {/* Term Filter */}
               <div className="flex items-center gap-1.5">
                 <span className="font-bold text-slate-700 dark:text-slate-300">{tr('الفصل الدراسي (الترم):', 'Academic Term:')}</span>
@@ -924,7 +1010,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   onChange={(e) => setSelectedTerm(e.target.value)}
                   className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-white rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <option value="الكل">{tr('كافة الفصول الثلاثة', 'All 3 Terms')}</option>
+                  <option value="الكل">{tr('كافة الفصول الثلاثة (تراكمي)', 'All 3 Terms (Cumulative)')}</option>
                   {ACADEMIC_TERMS.map((t) => (
                     <option key={t} value={t}>{translateTerm(t, lang)}</option>
                   ))}

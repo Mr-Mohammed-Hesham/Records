@@ -5,6 +5,7 @@ import {
 } from '../types';
 import { getEffectiveStructureStatus } from './structureStatus';
 import { getEffectiveEnrollmentStatus } from './studentStatus';
+import { studentMatchesStructureCohort } from './studentHistory';
 
 export type SmartAlertSeverity =
   | 'critical'
@@ -225,16 +226,7 @@ export function computeStructureExamAlerts(
       if (hasProg) return true;
       const eff = getEffectiveEnrollmentStatus(st);
       if (eff === 'completed' || eff === 'withdrawn') return false;
-      if (st.grade !== structure.grade) return false;
-      if (st.term && structure.term && st.term !== structure.term) return false;
-      if (st.track && structure.track && st.track !== structure.track) return false;
-      if (
-        st.academicYear &&
-        structure.academicYear &&
-        st.academicYear !== structure.academicYear
-      ) {
-        return false;
-      }
+      if (!studentMatchesStructureCohort(st, structure, false)) return false;
       if (
         structure.group &&
         structure.group !== 'الكل' &&

@@ -78,6 +78,7 @@ import {
   addStudent,
   updateStudent,
   deleteStudent,
+  promoteStudentsToNewPeriod,
   addExam,
   updateExam,
   deleteExam,
@@ -1494,6 +1495,43 @@ export default function App() {
     addToast(
       `تم تحديث حالة ملف الطالب "${student.name}" إلى: ${meta.label}`
     );
+  };
+
+  const handlePromoteStudents = async (
+    selectedStudents: Student[],
+    target: {
+      academicYear: string;
+      term: string;
+      grade?: string;
+      track?: string;
+      advanceGradePerStudent?: boolean;
+      status: StudentEnrollmentStatus;
+      notes?: string;
+    }
+  ) => {
+    const updatedList = await promoteStudentsToNewPeriod(selectedStudents, {
+      academicYear: target.academicYear,
+      term: target.term,
+      grade: target.grade,
+      advanceGradePerStudent: target.advanceGradePerStudent,
+      track: target.track,
+      status: target.status,
+      notes: target.notes,
+      gradesList: settings?.grades,
+    });
+
+    if (updatedList.length > 0) {
+      const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+      setStudents((prev) => prev.map((s) => updatedMap.get(s.id) || s));
+      if (selectedStudent && updatedMap.has(selectedStudent.id)) {
+        setSelectedStudent(updatedMap.get(selectedStudent.id)!);
+      }
+      addToast(
+        updatedList.length === 1
+          ? `تم نقل ملف الطالب "${updatedList[0].name}" إلى ${target.term} (${target.academicYear}) مع حفظ كامل السجل السابق`
+          : `تم نقل/ترقية ${updatedList.length} طالب إلى ${target.term} (${target.academicYear}) مع حفظ كامل السجلات السابقة`
+      );
+    }
   };
 
   /* =======================================================
@@ -3797,6 +3835,7 @@ export default function App() {
               onUpdateStudentStatus={
                 handleUpdateStudentStatus
               }
+              onPromoteStudents={handlePromoteStudents}
             />
           )}
 
@@ -3846,6 +3885,7 @@ export default function App() {
                 onSaveStructureProgress={handleSaveStructureProgress}
                 onDeleteStructureProgress={handleDeleteStructureProgress}
                 onOpenStructures={() => navigateTo('structures')}
+                onPromoteStudents={handlePromoteStudents}
                 onDirtyChange={setIsProfileDirty}
               />
             )}

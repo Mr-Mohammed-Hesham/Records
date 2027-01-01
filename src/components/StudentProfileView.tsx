@@ -32,9 +32,13 @@ import {
   BarChart3,
   Check,
   Layers,
+  ArrowUpRight,
+  History,
 } from 'lucide-react';
 import { Student, Exam, ExamResult, TeacherSettings, ResultAttachment, StudentEnrollmentStatus, StudentStructureProgress, ExamStructure } from '../types';
 import { calculateStudentStats, getGradeRating } from '../utils/grading';
+import { buildStudentAcademicPeriods } from '../utils/studentHistory';
+import { PromoteStudentsModal, PromoteTargetPayload } from './PromoteStudentsModal';
 import {
   exportSingleStudentUnifiedReport,
   exportSingleStudentStructuresReport,
@@ -86,6 +90,7 @@ interface StudentProfileViewProps {
   ) => Promise<StudentStructureProgress>;
   onDeleteStructureProgress?: (progress: StudentStructureProgress) => void;
   onOpenStructures?: () => void;
+  onPromoteStudents?: (selectedStudents: Student[], target: PromoteTargetPayload) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -106,9 +111,12 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   onSaveStructureProgress,
   onDeleteStructureProgress,
   onOpenStructures,
+  onPromoteStudents,
   onDirtyChange,
 }) => {
   const { lang, dir, isRtl, tr } = useLanguage();
+  const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>('ALL');
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
   const [editingResultId, setEditingResultId] = useState<string | null>(null);
   const [editScoreVal, setEditScoreVal] = useState<string>('');
   const [editNotesVal, setEditNotesVal] = useState<string>('');
@@ -172,6 +180,10 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     setSavedEnrollmentNote(note);
     setEditingResultId(null);
   }, [student]);
+
+  useEffect(() => {
+    setSelectedPeriodKey('ALL');
+  }, [student.id]);
 
   const activeEditingResult = editingResultId
     ? results.find((r) => r.id === editingResultId) || null
@@ -302,7 +314,30 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     };
   }, [isExamDropdownOpen]);
 
-  const stats = calculateStudentStats(results, settings.gradingScale);
+  const examMap = React.useMemo(() => new Map(exams.map((e) => [e.id, e])), [exams]);
+
+  // Complete lifelong academic periods (merging current stage, history, exams, and structures)
+  const academicPeriods = React.useMemo(
+    () =>
+      buildStudentAcademicPeriods({
+        student,
+        results,
+        exams,
+        structureProgress,
+        gradingScale: settings.gradingScale,
+      }),
+    [student, results, exams, structureProgress, settings.gradingScale]
+  );
+
+  const activePeriod =
+    selectedPeriodKey === 'ALL'
+      ? null
+      : academicPeriods.find((p) => p.key === selectedPeriodKey) || null;
+
+  const displayedResults = activePeriod ? activePeriod.results : results;
+  const displayedStructureProgress = activePeriod ? activePeriod.structures : structureProgress;
+
+  const stats = calculateStudentStats(displayedResults, settings.gradingScale);
 
   // Count of exams matching student's grade
   const studentGradeExamsCount = exams.filter((e) => !e.grade || e.grade === student.grade).length;
@@ -326,7 +361,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
   });
 
   // Chronological results for chart
-  const timelineResults = [...results].sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime());
+  const timelineResults = [...displayedResults].sort((a, b) => new Date(a.examDate).getTime() - new Date(b.examDate).getTime());
 
   const handleStartEdit = (res: ExamResult) => {
     setEditingResultId(res.id);
@@ -348,14 +383,14 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
     () =>
       generateStudentDynamicInsights({
         student,
-        results,
-        structureProgress,
+        results: displayedResults,
+        structureProgress: displayedStructureProgress,
         structures,
         gradingScale: settings.gradingScale,
         scope: 'both',
         lang,
       }),
-    [student, results, structureProgress, structures, settings.gradingScale, lang]
+    [student, displayedResults, displayedStructureProgress, structures, settings.gradingScale, lang]
   );
 
   const handleExportExcel = () => {
@@ -487,6 +522,19 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             </button>
           </div>
 
+          {onPromoteStudents && (
+            <button
+              type="button"
+              id="student-promote-btn"
+              onClick={() => setShowPromoteModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-black text-slate-950 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-500 hover:to-orange-500 rounded-xl transition-all cursor-pointer shadow-sm"
+              title={tr('نقل نفس ملف الطالب لفصل أو عام دراسي جديد مع حفظ السجل السابق', 'Advance this same lifelong profile to a new term or year while archiving history')}
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              {tr('نقل لفصل / عام جديد', 'Advance Term / Year')}
+            </button>
+          )}
+
           <button
             onClick={() => onEditStudent(student)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
@@ -539,6 +587,9 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
               </div>
 
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 flex flex-wrap items-center gap-3">
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-[10px] font-black">
+                  {tr('المرحلة الحالية', 'Current Stage')}
+                </span>
                 <span>{tr('الصف:', 'Grade:')} <strong className="text-slate-700 dark:text-slate-200">{translateGrade(student.grade, lang)}</strong></span>
                 {student.track && (
                   <>
@@ -690,6 +741,157 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Lifelong Academic Journey Timeline & Period Filter */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-500/25 dark:border-amber-500/20 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <History className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>{tr('المسار الدراسي التراكمي الكامل (ملف دائم للطالب)', 'Lifelong Academic Timeline (Permanent Student File)')}</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                  {academicPeriods.length} {tr(academicPeriods.length === 1 ? 'فترة' : 'فترات', academicPeriods.length === 1 ? 'period' : 'periods')}
+                </span>
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr(
+                  'تبقى جميع امتحانات وهياكل الطالب محفوظة في هذا الملف الواحد عبر كل الفصول والسنوات الدراسية',
+                  'All exams and structures stay inside this single permanent file across all terms and academic years'
+                )}
+              </p>
+            </div>
+          </div>
+
+          {onPromoteStudents && (
+            <button
+              type="button"
+              onClick={() => setShowPromoteModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 cursor-pointer transition-colors"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span>{tr('انتقال لفصل / عام جديد', 'Advance Term / Year')}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Period Filter Chips */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedPeriodKey('ALL')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+              selectedPeriodKey === 'ALL'
+                ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-900 dark:border-amber-500 shadow-xs'
+                : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>{tr('السجل التراكمي الكامل (الكل)', 'Complete Lifelong Record (All)')}</span>
+            <span className="font-mono text-[10px] opacity-80">
+              ({results.length} / {structureProgress.length})
+            </span>
+          </button>
+
+          {academicPeriods.map((period) => {
+            const isSelected = selectedPeriodKey === period.key;
+            return (
+              <button
+                key={period.key}
+                type="button"
+                onClick={() => setSelectedPeriodKey(isSelected ? 'ALL' : period.key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                }`}
+              >
+                <span>
+                  {period.term !== 'غير محدد' ? translateTerm(period.term, lang) : tr('عام', 'General')} ·{' '}
+                  <span className="font-mono">{period.academicYear !== 'غير محدد' ? period.academicYear : '-'}</span>
+                </span>
+                {period.isCurrent && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
+                      isSelected
+                        ? 'bg-white/25 text-white'
+                        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {tr('الحالي', 'Current')}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Summary Cards Per Period when > 0 */}
+        {academicPeriods.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+            {academicPeriods.map((period) => {
+              const isSelected = selectedPeriodKey === period.key;
+              return (
+                <button
+                  key={`card_${period.key}`}
+                  type="button"
+                  onClick={() => setSelectedPeriodKey(isSelected ? 'ALL' : period.key)}
+                  className={`p-3 rounded-xl border text-start transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600 shadow-xs'
+                      : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/80 hover:border-amber-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="font-black text-xs text-slate-900 dark:text-white truncate">
+                      {period.term !== 'غير محدد' ? translateTerm(period.term, lang) : tr('فصل غير محدد', 'Unset Term')} ·{' '}
+                      <span className="font-mono">{period.academicYear !== 'غير محدد' ? period.academicYear : '-'}</span>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                        period.isCurrent
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {period.isCurrent ? tr('المرحلة الحالية', 'Current') : tr('أرشيف محفوظ', 'Archived')}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mb-2 truncate">
+                    {translateGrade(period.grade || student.grade, lang)}
+                    {period.track ? ` • ${translateTrack(period.track, lang)}` : ''}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                    <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg py-1 px-1.5 border border-slate-200/60 dark:border-slate-700/60">
+                      <span className="text-slate-400 block">{tr('امتحانات', 'Exams')}</span>
+                      <strong className="font-mono text-slate-900 dark:text-white">{period.examsCount}</strong>
+                    </div>
+                    <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg py-1 px-1.5 border border-slate-200/60 dark:border-slate-700/60">
+                      <span className="text-slate-400 block">{tr('المتوسط', 'Avg')}</span>
+                      <strong className="font-mono text-indigo-600 dark:text-indigo-400">
+                        {period.examsCount > 0 ? `${period.averagePercentage}%` : '-'}
+                      </strong>
+                    </div>
+                    <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg py-1 px-1.5 border border-slate-200/60 dark:border-slate-700/60">
+                      <span className="text-slate-400 block">{tr('الهياكل', 'Struct')}</span>
+                      <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                        {period.structuresCount}
+                      </strong>
+                    </div>
+                  </div>
+                  {period.notes && (
+                    <div className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400 truncate" title={period.notes}>
+                      {period.notes}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Student Statistics Cards */}
@@ -1078,16 +1280,19 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {results.length === 0 ? (
+              {displayedResults.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-8 text-center text-slate-400 dark:text-slate-500">
-                    {tr('لم يتم تسجيل نتائج امتحانات لهذا الطالب بعد. اضغط "رصد نتيجة امتحان جديد" للإضافة.', 'No exam results recorded for this student yet. Click "Record New Exam Score" to add.')}
+                    {activePeriod
+                      ? tr('لا توجد امتحانات مسجلة في هذه الفترة الدراسية.', 'No exam results recorded in this academic period.')
+                      : tr('لم يتم تسجيل نتائج امتحانات لهذا الطالب بعد. اضغط "رصد نتيجة امتحان جديد" للإضافة.', 'No exam results recorded for this student yet. Click "Record New Exam Score" to add.')}
                   </td>
                 </tr>
               ) : (
-                results.map((res) => {
+                displayedResults.map((res) => {
                   const isEditing = editingResultId === res.id;
                   const rating = getGradeRating(res.percentage, settings.gradingScale);
+                  const linkedExam = examMap.get(res.examId);
 
                   return (
                     <tr key={res.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
@@ -1095,6 +1300,20 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                       <td className="py-3 px-3.5 font-bold text-slate-900 dark:text-slate-100">
                         <div className="flex flex-col gap-1">
                           <span>{res.examTitle}</span>
+                          {linkedExam && (linkedExam.term || linkedExam.academicYear) && (
+                            <div className="flex items-center gap-1 flex-wrap text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                              {linkedExam.term && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                                  {translateTerm(linkedExam.term, lang)}
+                                </span>
+                              )}
+                              {linkedExam.academicYear && (
+                                <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                                  {linkedExam.academicYear}
+                                </span>
+                              )}
+                            </div>
+                          )}
                           {(res.isImprovement || (res.attemptNumber && res.attemptNumber > 1)) && (
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700">
@@ -1313,9 +1532,11 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
           </div>
         </div>
 
-        {structureProgress.length === 0 ? (
+        {displayedStructureProgress.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-            {tr('لا توجد هياكل مرصودة لهذا الطالب حتى الآن.', 'No structures recorded for this student yet.')}
+            {activePeriod
+              ? tr('لا توجد هياكل مرصودة في هذه الفترة الدراسية.', 'No structures recorded in this academic period.')
+              : tr('لا توجد هياكل مرصودة لهذا الطالب حتى الآن.', 'No structures recorded for this student yet.')}
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -1333,7 +1554,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {[...structureProgress]
+                {[...displayedStructureProgress]
                   .sort((a, b) => {
                     const cmp = a.structureTitle.localeCompare(b.structureTitle, lang === 'en' ? 'en' : 'ar');
                     if (cmp !== 0) return cmp;
@@ -1634,6 +1855,17 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
         onCancel={() => setProfileConfirmState((prev) => ({ ...prev, isOpen: false }))}
         onClose={() => setProfileConfirmState((prev) => ({ ...prev, isOpen: false }))}
       />
+
+      {onPromoteStudents && (
+        <PromoteStudentsModal
+          isOpen={showPromoteModal}
+          onClose={() => setShowPromoteModal(false)}
+          candidates={[student]}
+          settings={settings}
+          singleStudentMode={true}
+          onConfirmPromote={onPromoteStudents}
+        />
+      )}
     </div>
   );
 };

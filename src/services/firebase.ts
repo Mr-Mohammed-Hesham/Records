@@ -45,9 +45,11 @@ import {
   LessonSummaryData,
   LessonVideoProject,
   PlatformRole,
+  StudentEnrollmentStatus,
 } from '../types';
 
 import { DEFAULT_GRADING_SCALE } from '../utils/grading';
+import { appendPeriodToHistory, getNextGradeLabel } from '../utils/studentHistory';
 import {
   SUPER_ADMIN_EMAIL,
   normalizeEmail,
@@ -846,6 +848,106 @@ export async function deleteStudent(
   } catch (err) {
     console.error('Firestore deleteStudent error (deleted locally):', err);
   }
+}
+
+export interface PromoteStudentsOptions {
+  academicYear: string;
+  term: string;
+  grade?: string;
+  advanceGradePerStudent?: boolean;
+  track?: string;
+  group?: string;
+  status?: StudentEnrollmentStatus;
+  notes?: string;
+  gradesList?: string[];
+}
+
+/**
+ * Transitions one or many students to a new term / academic year / grade
+ * WITHOUT creating duplicate student documents. Each student keeps their exact
+ * permanent Firestore ID (`id`) and `studentId`, and their previous stage is
+ * archived into `enrollmentHistory`.
+ */
+export async function promoteStudentsToNewPeriod(
+  studentsToPromote: Student[],
+  options: PromoteStudentsOptions
+): Promise<Student[]> {
+  assertWorkspaceWritable();
+  if (!studentsToPromote.length) return [];
+
+  const nowIso = new Date().toISOString();
+  const gradesList = options.gradesList?.length ? options.gradesList : UAE_GRADES;
+  const updatedStudents: Student[] = [];
+  const updatedById = new Map<string, Student>();
+
+  for (const student of studentsToPromote) {
+    const newHistory = appendPeriodToHistory(student, nowIso, options.notes);
+    const nextGrade = options.grade
+      ? options.grade
+      : options.advanceGradePerStudent
+      ? getNextGradeLabel(student.grade, gradesList)
+      : student.grade;
+    const nextTrack = options.track !== undefined ? options.track : student.track;
+    const nextGroup = options.group !== undefined ? options.group : student.group;
+    const nextStatus = options.status || 'active';
+
+    const updated: Student = {
+      ...student,
+      academicYear: options.academicYear.trim(),
+      term: options.term.trim(),
+      grade: nextGrade,
+      track: nextTrack,
+      group: nextGroup,
+      enrollmentStatus: nextStatus,
+      enrollmentStatusNote:
+        options.notes !== undefined
+          ? options.notes
+          : student.enrollmentStatusNote,
+      enrollmentStatusUpdatedAt: nowIso,
+      enrollmentHistory: newHistory,
+      updatedAt: nowIso,
+    };
+
+    updatedStudents.push(updated);
+    updatedById.set(updated.id, updated);
+  }
+
+  // Update local cache immediately for instant feedback and offline safety
+  const current = getCachedData<Student[]>(CACHE_KEYS.STUDENTS, []);
+  setCachedData(
+    CACHE_KEYS.STUDENTS,
+    current.map((s) => updatedById.get(s.id) || s)
+  );
+  notifySubscribers();
+
+  // Commit in Firestore batches (max 400 per batch)
+  const chunkSize = 400;
+  for (let i = 0; i < updatedStudents.length; i += chunkSize) {
+    const chunk = updatedStudents.slice(i, i + chunkSize);
+    try {
+      const batch = writeBatch(db);
+      for (const st of chunk) {
+        const cleanPatch = sanitizeForFirestore({
+          academicYear: st.academicYear,
+          term: st.term,
+          grade: st.grade,
+          track: st.track,
+          group: st.group,
+          enrollmentStatus: st.enrollmentStatus,
+          enrollmentStatusNote: st.enrollmentStatusNote || '',
+          enrollmentStatusUpdatedAt: st.enrollmentStatusUpdatedAt,
+          enrollmentHistory: st.enrollmentHistory || [],
+          updatedAt: st.updatedAt,
+        });
+        batch.update(wsDoc('students', st.id), cleanPatch);
+      }
+      await batch.commit();
+    } catch (err) {
+      console.error('Firestore promoteStudentsToNewPeriod batch error (updated locally):', err);
+    }
+  }
+
+  return updatedStudents;
 }
 
 /* =========================================================

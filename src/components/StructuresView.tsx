@@ -49,6 +49,7 @@ import {
   getEffectiveEnrollmentStatus,
   ENROLLMENT_STATUS_META,
 } from '../utils/studentStatus';
+import { studentMatchesStructureCohort } from '../utils/studentHistory';
 import {
   StructureStatusFilter,
   STRUCTURE_STATUS_ORDER,
@@ -429,10 +430,7 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
           eligibleCount += 1;
           return;
         }
-        if (student.grade !== st.grade) return;
-        if (student.term && st.term && student.term !== st.term) return;
-        if (student.track && st.track && student.track !== st.track) return;
-        if (student.academicYear && st.academicYear && student.academicYear !== st.academicYear) return;
+        if (!studentMatchesStructureCohort(student, st, false)) return;
         eligibleCount += 1;
       });
 
@@ -768,17 +766,7 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
       }
 
       if (hasProgress) return true;
-      if (st.grade !== selectedStructure.grade) return false;
-      if (st.term && selectedStructure.term && st.term !== selectedStructure.term) return false;
-      if (st.track && selectedStructure.track && st.track !== selectedStructure.track) return false;
-      if (
-        st.academicYear &&
-        selectedStructure.academicYear &&
-        st.academicYear !== selectedStructure.academicYear
-      ) {
-        return false;
-      }
-      return true;
+      return studentMatchesStructureCohort(st, selectedStructure, false);
     });
 
     const filteredBySearch = matchingStudents.filter((st) => {

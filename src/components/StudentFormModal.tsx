@@ -34,6 +34,7 @@ import {
 import { loadViewState, saveViewState, clearViewState } from '../utils/activityTracker';
 import { ConfirmModal } from './ConfirmModal';
 import { useLanguage, translateGrade, translateTerm, translateTrack, translateSubject } from '../utils/i18n';
+import { normalizePersonName } from '../utils/studentHistory';
 
 interface StudentFormModalProps {
   isOpen: boolean;
@@ -547,6 +548,9 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
           enrollmentStatusNote: enrollmentStatusNote.trim(),
           enrollmentStatusUpdatedAt: new Date().toISOString(),
 
+          // Preserve lifelong enrollment history when editing
+          ...(activeStudent?.enrollmentHistory ? { enrollmentHistory: activeStudent.enrollmentHistory } : {}),
+
           // Backward-compatible primary subject
           subject: finalSubjects[0],
 
@@ -783,12 +787,47 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             </div>
 
             {/* Academic Info Dropdowns: Academic Year, Term, and Track */}
-            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-amber-500/5 dark:bg-amber-500/[0.03] p-3.5 rounded-2xl border border-amber-500/20">
+            <div className="md:col-span-2 bg-amber-500/5 dark:bg-amber-500/[0.03] p-3.5 rounded-2xl border border-amber-500/20 space-y-3">
+              <div className="flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                <GraduationCap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  {tr(
+                    'ملف الطالب دائم ومستمر عبر جميع الفصول والسنوات الدراسية — الحقول التالية تحدد «المرحلة الحالية» فقط. لنقل الطالب إلى فصل أو عام جديد مع أرشفة سجله السابق تلقائياً استخدم زر «ترقية / انتقال».',
+                    'Each student has one permanent lifelong file across all terms and years — these fields set only their current stage. Use "Promote / Advance" to move to a new term or year while archiving history.'
+                  )}
+                </span>
+              </div>
+
+              {!activeStudent && (() => {
+                const normName = normalizePersonName(name);
+                const cleanPhone = phone.replace(/\D/g, '');
+                const possibleDup = (normName.length >= 4 || cleanPhone.length >= 7)
+                  ? existingStudents.find((s) => {
+                      const sNorm = normalizePersonName(s.name);
+                      const sPhone = (s.phone || '').replace(/\D/g, '');
+                      return (normName.length >= 4 && sNorm === normName) || (cleanPhone.length >= 7 && sPhone && sPhone === cleanPhone);
+                    })
+                  : null;
+                if (!possibleDup) return null;
+                return (
+                  <div className="flex items-start gap-2 text-[11px] font-bold text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 rounded-xl px-3 py-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    <span>
+                      {tr(
+                        `تنبيه لمنع التكرار: يوجد طالب مسجل بالفعل بنفس الاسم أو الهاتف (${possibleDup.name} — #${possibleDup.studentId}). لا تنشئ ملفاً جديداً للفصل القادم؛ بل افتح ملفه الدائم واستخدم «نقل لفصل / عام جديد».`,
+                        `Duplicate warning: A student with this name or phone already exists (${possibleDup.name} — #${possibleDup.studentId}). Open their permanent file and use "Advance Term / Year" instead of creating a duplicate.`
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* Academic Year */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-amber-500" />
-                  <span>{tr('السنة الدراسية', 'Academic Year')}</span>
+                  <span>{tr('السنة الدراسية الحالية', 'Current Academic Year')}</span>
                 </label>
                 <div className="relative">
                   <select
@@ -810,7 +849,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-amber-500" />
-                  <span>{tr('الفصل الدراسي', 'Term')}</span>
+                  <span>{tr('الفصل الدراسي الحالي', 'Current Term')}</span>
                 </label>
                 <div className="relative">
                   <select
@@ -848,6 +887,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     ))}
                   </select>
                 </div>
+              </div>
               </div>
             </div>
 

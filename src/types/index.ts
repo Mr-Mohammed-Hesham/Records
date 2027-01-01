@@ -21,22 +21,38 @@ export type ChartDisplayType =
   | 'line'        // خطي
   | 'radar';      // شبكي / راداري
 
+export interface StudentEnrollmentPeriod {
+  id: string;
+  academicYear: string;
+  term: string;
+  grade: string;
+  track?: string;
+  group?: string;
+  status?: StudentEnrollmentStatus;
+  startedAt?: string;
+  endedAt?: string;
+  notes?: string;
+}
+
 export interface Student {
-  id: string; // Firestore doc ID
+  id: string; // Firestore doc ID (permanent lifelong ID)
   studentId: string; // e.g. STU-101
   name: string;
-  grade: string; // e.g. الأول الثانوي
-  group: string; // e.g. مجموعة A
+  grade: string; // Current grade (e.g. الصف التاسع)
+  group: string; // Current group (e.g. مجموعة A)
 
   // حالة ملف الطالب في الكورس (فعال / انتهى الكورس / متوقف / منقطع)
   enrollmentStatus?: StudentEnrollmentStatus;
   enrollmentStatusNote?: string;
   enrollmentStatusUpdatedAt?: string;
 
-  // الحقول الأكاديمية الجديدة
+  // المرحلة الأكاديمية الحالية للطالب (يظل نفس الملف دائماً عبر الفصول والسنوات)
   academicYear?: string; // e.g. 2025 - 2026
   term?: string; // e.g. الفصل الأول / الفصل الثاني / الفصل الثالث
   track?: string; // e.g. عام / متقدم
+
+  // السجل التاريخي التراكمي للمراحل والفصول والسنوات السابقة
+  enrollmentHistory?: StudentEnrollmentPeriod[];
 
   // المادة القديمة - نحافظ عليها للتوافق مع البيانات الموجودة
   subject: string;
